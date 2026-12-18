@@ -1,6 +1,6 @@
 # Glass Dock Enhancements (Windhawk Mod)
 
-A [Windhawk](https://windhawk.net/) mod that directly enhances the original **Glass Dock** (`Glass Dock.exe`) on Windows 11 with a reworked Apple Music–style split-screen Music Scene, multi-source synced lyrics with native Arabic RTL support, smooth dock auto-hide, scroll-on-dock volume, and built-in bug fixes.
+A [Windhawk](https://windhawk.net/) mod that directly enhances the original **[Glass Dock](https://github.com/Nixouuu/glass-dock)** (`Glass Dock.exe`) on Windows 11 with a reworked Apple Music–style split-screen Music Scene, multi-source synced lyrics with native Arabic RTL support, smooth dock auto-hide, scroll-on-dock volume, and built-in bug fixes.
 
 ## Features
 
@@ -31,7 +31,7 @@ A [Windhawk](https://windhawk.net/) mod that directly enhances the original **Gl
 
 ## Requirements
 - Windows 10 / 11
-- [Glass Dock](https://glassdock.app/) (`Glass Dock.exe`)
+- [Glass Dock](https://github.com/Nixouuu/glass-dock) (`Glass Dock.exe`)
 - [Windhawk](https://windhawk.net/)
 
 ## License
