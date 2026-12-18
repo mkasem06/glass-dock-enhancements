@@ -1,0 +1,3597 @@
+// ==WindhawkMod==
+// @id              glass-dock-enhancements
+// @name            Glass Dock Enhancements
+// @description     Reworked Apple Music split-screen Music Scene (single-pass cover backdrop, left rounded-square art, right animated multi-source lyrics), Background apps chevron/toggle/native right-click menus, scroll volume, and elevated-app dock fix
+// @version         3.2.0
+// @author          mkasem06
+// @github          https://github.com/mkasem06/glass-dock-enhancements
+// @include         Glass Dock.exe
+// @include         explorer.exe
+// @compilerOptions -ld2d1 -ldwrite -luser32 -lole32 -ld3d11 -ldxgi -lwindowscodecs -lversion -lshell32 -lwinhttp
+// ==/WindhawkMod==
+
+// ==WindhawkModReadme==
+/*
+# Glass Dock Enhancements v3.1.0
+
+Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in bug fixes and a reworked Music Scene:
+
+### Always-On Built-In Fixes
+- **Background apps icon & menus:** Restores the missing `^` chevron next to `EN`, lets clicking `^` again close the list, and enables native Windows right-click tray menus (Quit, Settings, etc.).
+- **Elevated apps stuck dock fix:** Keeps Glass Dock responsive and auto-hiding over Administrator apps (Windhawk, Task Manager).
+- **Arabic RTL shaping:** Native DirectWrite RTL alignment for Arabic lyrics.
+
+### Customizable Features
+- **Apple Music Split-Screen Music Scene:** Single-pass dynamic cover-color backdrop (zero stacked layers), left rounded-square high-res cover art, compact un-squished clock matching the Date font, and a wide right column with 60fps animated synced lyrics (**LyricsPlus / Apple Music / Deezer -> LRCLIB -> NetEase**, cached locally for **0 KB** on replay).
+- **Scroll-on-Dock Volume:** Scroll over Glass Dock to adjust volume (native Windows OSD), middle-click to mute.
+*/
+// ==/WindhawkModReadme==
+
+// ==WindhawkModSettings==
+/*
+- musicSceneRevamp: true
+  $name: Apple Music split-screen Music Scene + reworked lyrics
+  $description: Single-pass cover-color background, left rounded-square cover art, and right-side animated synced lyrics (when no YouTube clip is active)
+- autoHideDockInMusicScene: true
+  $name: Auto-hide dock during Music Scene
+  $description: Smoothly hides the dock while Music Scene is open and slides it back up when you hover the bottom edge of the screen
+- scrollVolume: true
+  $name: Scroll dock for volume
+  $description: Scroll mouse wheel over Glass Dock to change system volume (triggers native Windows Volume OSD)
+- middleClickMute: true
+  $name: Middle-click dock to mute
+  $description: Middle-click over Glass Dock to toggle system mute
+- lyricsFont: dubai
+  $name: Lyrics font
+  $options:
+  - dubai: Dubai (Modern Arabic + Latin - Recommended)
+  - segoe_display: Segoe UI Variable Display
+  - segoe_ui: Segoe UI
+  - calibri: Calibri
+  - georgia: Georgia
+  - tahoma: Tahoma
+- lyricsFontCustom: ""
+  $name: Custom lyrics font name (optional)
+  $description: Type any installed Windows font family name to override the preset above
+- lyricsFontSize: 42
+  $name: Active lyrics font size (px)
+  $description: Base size of the active lyric line (28 to 60, default 42)
+- lyricsOffsetMs: 0
+  $name: Lyrics timing offset (ms)
+  $description: Fine-tune lyrics sync (-2000 to +2000 ms; positive shows lyrics earlier)
+- clockFont: segoe_ui
+  $name: Clock font
+  $options:
+  - segoe_ui: Segoe UI (Matches Date Font - Recommended)
+  - segoe_display: Segoe UI Variable Display
+  - segoe_light: Segoe UI Light (Minimal)
+  - dubai: Dubai
+  - georgia: Georgia (Classic Serif)
+  - trebuchet: Trebuchet MS (Geometric)
+  - cascadia: Cascadia Mono (Tech)
+  - calibri: Calibri (Soft Rounded)
+  - bahnschrift: Bahnschrift (Original)
+- clockFontCustom: ""
+  $name: Custom clock font name (optional)
+  $description: Type any installed Windows font family name to override the preset above
+- clockWeight: bold
+  $name: Clock font weight
+  $options:
+  - bold: Bold (700 - Matches Date)
+  - semibold: SemiBold (600)
+  - regular: Regular (400)
+  - light: Light (300)
+- clockSizeScale: 100
+  $name: Clock size scale (%)
+  $description: Scale Music Scene compact clock size (60 to 140, default 100)
+*/
+// ==/WindhawkModSettings==
+
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+#include <winhttp.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <dwrite.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <wincodec.h>
+#include <windhawk_api.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <cwctype>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// ============================================================================
+// PROCESS ROLE DETECTION (explorer.exe vs Glass Dock.exe)
+// ============================================================================
+static bool g_isExplorer = false;
+
+static bool IsCurrentProcessName(const wchar_t* targetName) {
+    wchar_t path[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (n == 0) return false;
+    const wchar_t* base = wcsrchr(path, L'\\');
+    base = base ? (base + 1) : path;
+    return _wcsicmp(base, targetName) == 0;
+}
+
+// ============================================================================
+// LIGHTWEIGHT DIAGNOSTIC LOGGER (capped, thread-safe, in %TEMP%)
+// ============================================================================
+static std::mutex g_logMtx;
+static int g_logLines = 0;
+
+static void DebugLog(const char* fmt, ...) {
+    std::lock_guard<std::mutex> lk(g_logMtx);
+    if (g_logLines >= 220) return;
+    g_logLines++;
+    char path[MAX_PATH]{};
+    DWORD n = GetTempPathA(MAX_PATH, path);
+    if (n == 0 || n + 28 >= MAX_PATH) return;
+    strcat_s(path, "glass_dock_mod.log");
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "a") == 0 && f) {
+        fprintf(f, "[%s:%lu] ", g_isExplorer ? "EXP" : "GD", (unsigned long)GetCurrentProcessId());
+        va_list ap;
+        va_start(ap, fmt);
+        vfprintf(f, fmt, ap);
+        va_end(ap);
+        fputc('\n', f);
+        fclose(f);
+    }
+}
+
+// ============================================================================
+// SHARED MEMORY TRAY BRIDGE (explorer.exe -> Glass Dock.exe)
+// ============================================================================
+static constexpr uint32_t TRAY_BRIDGE_MAGIC = 0x47445452; // 'GDTR'
+static constexpr uint32_t TRAY_BRIDGE_MAX = 64;
+static constexpr wchar_t TRAY_BRIDGE_NAME[] = L"Local\\GlassDockTrayBridge_v2";
+static constexpr wchar_t TRAY_BRIDGE_MUTEX[] = L"Local\\GlassDockTrayBridgeMtx_v2";
+
+struct SharedTrayIcon {
+    uint64_t hwnd;
+    uint32_t uID;
+    uint32_t uCallbackMessage;
+    uint32_t uVersion;
+    uint32_t pid;
+    uint8_t  inUse;
+    uint8_t  reserved[3];
+    wchar_t  szTip[128];
+    wchar_t  exePath[260];
+    wchar_t  fileDesc[128];
+    wchar_t  productName[128];
+};
+
+struct SharedTrayTable {
+    uint32_t magic;
+    uint32_t version;
+    SharedTrayIcon items[TRAY_BRIDGE_MAX];
+};
+
+static HANDLE g_trayMap = nullptr;
+static SharedTrayTable* g_trayTbl = nullptr;
+static HANDLE g_trayMtx = nullptr;
+
+static bool OpenOrCreateTrayBridge(bool create) {
+    if (g_trayTbl) return true;
+    g_trayMtx = CreateMutexW(nullptr, FALSE, TRAY_BRIDGE_MUTEX);
+    if (create) {
+        g_trayMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedTrayTable), TRAY_BRIDGE_NAME);
+    } else {
+        g_trayMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, TRAY_BRIDGE_NAME);
+        if (!g_trayMap) {
+            g_trayMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedTrayTable), TRAY_BRIDGE_NAME);
+        }
+    }
+    if (!g_trayMap) return false;
+    g_trayTbl = (SharedTrayTable*)MapViewOfFile(g_trayMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedTrayTable));
+    if (!g_trayTbl) {
+        CloseHandle(g_trayMap);
+        g_trayMap = nullptr;
+        return false;
+    }
+    if (g_trayTbl->magic != TRAY_BRIDGE_MAGIC) {
+        if (g_trayMtx) WaitForSingleObject(g_trayMtx, 500);
+        if (g_trayTbl->magic != TRAY_BRIDGE_MAGIC) {
+            memset(g_trayTbl, 0, sizeof(SharedTrayTable));
+            g_trayTbl->magic = TRAY_BRIDGE_MAGIC;
+            g_trayTbl->version = 1;
+        }
+        if (g_trayMtx) ReleaseMutex(g_trayMtx);
+    }
+    return true;
+}
+
+static void CloseTrayBridge() {
+    if (g_trayTbl) { UnmapViewOfFile(g_trayTbl); g_trayTbl = nullptr; }
+    if (g_trayMap) { CloseHandle(g_trayMap); g_trayMap = nullptr; }
+    if (g_trayMtx) { CloseHandle(g_trayMtx); g_trayMtx = nullptr; }
+}
+
+static void QueryExeVersionStrings(const wchar_t* exePath, wchar_t* outDesc, size_t descCap, wchar_t* outProd, size_t prodCap) {
+    outDesc[0] = L'\0';
+    outProd[0] = L'\0';
+    if (!exePath || !exePath[0]) return;
+    DWORD dummy = 0;
+    DWORD sz = GetFileVersionInfoSizeW(exePath, &dummy);
+    if (sz == 0 || sz > 2 * 1024 * 1024) return;
+    std::vector<uint8_t> buf(sz);
+    if (!GetFileVersionInfoW(exePath, 0, sz, buf.data())) return;
+
+    struct LangCP { WORD lang; WORD cp; };
+    LangCP* trans = nullptr;
+    UINT transLen = 0;
+    WORD lang = 0x0409, cp = 0x04B0;
+    if (VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", (void**)&trans, &transLen) && trans && transLen >= sizeof(LangCP)) {
+        lang = trans[0].lang;
+        cp = trans[0].cp;
+    }
+
+    auto readKey = [&](const wchar_t* key, wchar_t* dst, size_t cap) {
+        wchar_t q[128]{};
+        swprintf_s(q, L"\\StringFileInfo\\%04x%04x\\%s", lang, cp, key);
+        wchar_t* val = nullptr;
+        UINT len = 0;
+        if (VerQueryValueW(buf.data(), q, (void**)&val, &len) && val && len > 0) {
+            wcsncpy_s(dst, cap, val, _TRUNCATE);
+        }
+    };
+    readKey(L"FileDescription", outDesc, descCap);
+    readKey(L"ProductName", outProd, prodCap);
+}
+
+// ============================================================================
+// EXPLORER.EXE TRAY ICON COLLECTOR (WM_COPYDATA / SHELLTRAYDATA)
+// ============================================================================
+#pragma pack(push, 1)
+struct SHELLTRAYDATA_PREFIX {
+    DWORD dwSignature;      // 0x34753423
+    DWORD dwMessage;        // NIM_ADD(0), NIM_MODIFY(1), NIM_DELETE(2), NIM_SETVERSION(4)
+    DWORD cbSize;
+    DWORD hWnd;
+    UINT  uID;
+    UINT  uFlags;
+    UINT  uCallbackMessage;
+    DWORD hIcon;
+    WCHAR szTip[128];
+    DWORD dwState;
+    DWORD dwStateMask;
+    WCHAR szInfo[256];
+    UINT  uTimeoutOrVersion;
+};
+#pragma pack(pop)
+
+using FnWndProc = LRESULT(CALLBACK*)(HWND, UINT, WPARAM, LPARAM);
+static FnWndProc g_origShellTrayWndProc = nullptr;
+static HWND g_hShellTrayWnd = nullptr;
+static HANDLE g_expRefreshThread = nullptr;
+
+static void HandleShellTrayCopyData(const COPYDATASTRUCT* cds) {
+    if (!cds || cds->dwData != 1 || !cds->lpData || cds->cbData < 32) return;
+    const auto* p = (const SHELLTRAYDATA_PREFIX*)cds->lpData;
+    if (p->dwSignature != 0x34753423) return;
+    if (!OpenOrCreateTrayBridge(true)) return;
+
+    HWND iconHwnd = (HWND)(INT_PTR)(INT32)p->hWnd;
+    UINT uID = p->uID;
+    DWORD dwMsg = p->dwMessage;
+    if (!iconHwnd) return;
+
+    if (g_trayMtx) WaitForSingleObject(g_trayMtx, 250);
+
+    int idx = -1;
+    int freeIdx = -1;
+    for (int i = 0; i < (int)TRAY_BRIDGE_MAX; i++) {
+        auto& it = g_trayTbl->items[i];
+        if (it.inUse) {
+            if (it.hwnd == (uint64_t)(uintptr_t)iconHwnd && it.uID == uID) {
+                idx = i;
+                break;
+            }
+            if (!IsWindow((HWND)(uintptr_t)it.hwnd)) {
+                it.inUse = 0;
+                if (freeIdx == -1) freeIdx = i;
+            }
+        } else if (freeIdx == -1) {
+            freeIdx = i;
+        }
+    }
+
+    if (dwMsg == NIM_DELETE) {
+        if (idx >= 0) g_trayTbl->items[idx].inUse = 0;
+    } else if (dwMsg == NIM_ADD || dwMsg == NIM_MODIFY || dwMsg == NIM_SETVERSION) {
+        if (idx < 0) idx = freeIdx;
+        if (idx >= 0) {
+            auto& it = g_trayTbl->items[idx];
+            bool isNew = !it.inUse;
+            if (isNew) {
+                memset(&it, 0, sizeof(it));
+                it.inUse = 1;
+                it.hwnd = (uint64_t)(uintptr_t)iconHwnd;
+                it.uID = uID;
+            }
+            if ((p->uFlags & NIF_MESSAGE) && p->uCallbackMessage != 0) {
+                it.uCallbackMessage = p->uCallbackMessage;
+            }
+            if ((p->uFlags & NIF_TIP) && cds->cbData >= 32 + 128) {
+                size_t maxTip = (p->cbSize >= 280 && cds->cbData >= 8 + 280) ? 127 : 63;
+                wcsncpy_s(it.szTip, 128, p->szTip, maxTip);
+            }
+            if (dwMsg == NIM_SETVERSION && p->cbSize >= 804 && cds->cbData >= offsetof(SHELLTRAYDATA_PREFIX, uTimeoutOrVersion) + sizeof(UINT)) {
+                it.uVersion = p->uTimeoutOrVersion;
+            }
+            if (isNew || it.pid == 0 || it.exePath[0] == L'\0') {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(iconHwnd, &pid);
+                it.pid = pid;
+                if (pid) {
+                    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                    if (hp) {
+                        DWORD cch = 260;
+                        if (QueryFullProcessImageNameW(hp, 0, it.exePath, &cch)) {
+                            QueryExeVersionStrings(it.exePath, it.fileDesc, 128, it.productName, 128);
+                        }
+                        CloseHandle(hp);
+                    }
+                }
+            }
+        }
+    }
+
+    if (g_trayMtx) ReleaseMutex(g_trayMtx);
+}
+
+static LRESULT CALLBACK Hook_ShellTrayWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    if (hwnd == g_hShellTrayWnd && uMsg == WM_COPYDATA && lParam != 0) {
+        HandleShellTrayCopyData((const COPYDATASTRUCT*)lParam);
+    }
+    return g_origShellTrayWndProc(hwnd, uMsg, wParam, lParam);
+}
+
+static DWORD WINAPI ExplorerRefreshTrayThread(LPVOID) {
+    Sleep(500);
+    UINT msg = RegisterWindowMessageW(L"TaskbarCreated");
+    if (msg) {
+        SendNotifyMessageW(HWND_BROADCAST, msg, 0, 0);
+    }
+    return 0;
+}
+
+static BOOL InitExplorerTrayBridge() {
+    OpenOrCreateTrayBridge(true);
+    g_hShellTrayWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!g_hShellTrayWnd) return FALSE;
+    void* proc = (void*)GetWindowLongPtrW(g_hShellTrayWnd, GWLP_WNDPROC);
+    if (!proc) return FALSE;
+    Wh_SetFunctionHook(proc, (void*)Hook_ShellTrayWndProc, (void**)&g_origShellTrayWndProc);
+    g_expRefreshThread = CreateThread(nullptr, 0, ExplorerRefreshTrayThread, nullptr, 0, nullptr);
+    return TRUE;
+}
+
+// ============================================================================
+// SETTINGS (Glass Dock.exe)
+// ============================================================================
+struct Settings {
+    bool musicSceneRevamp = true;
+    std::wstring lyricsFont = L"Dubai";
+    float lyricsFontSize = 42.0f;
+    int lyricsOffsetMs = 0;
+    bool scrollVolume = true;
+    bool middleClickMute = true;
+    bool autoHideDockInMusicScene = true;
+    bool fixBackgroundAppsIcon = true;
+    float trayChevronOffsetX = 38.0f;
+    bool toggleBgAppsOnSecondClick = true;
+    bool nativeTrayContextMenu = true;
+    bool fixElevatedAppStuck = true;
+    bool fixArabicLyrics = true;
+    bool customClockFont = true;
+    std::wstring clockFont = L"Segoe UI";
+    DWRITE_FONT_WEIGHT clockWeight = DWRITE_FONT_WEIGHT_BOLD;
+    DWRITE_FONT_STRETCH clockStretch = DWRITE_FONT_STRETCH_NORMAL;
+    float clockSizeScale = 1.0f;
+};
+
+static std::mutex g_cfgMtx;
+static Settings g_cfg;
+
+static void LoadSettings() {
+    Settings s;
+    s.musicSceneRevamp = Wh_GetIntSetting(L"musicSceneRevamp") != 0;
+
+    PCWSTR customLyr = Wh_GetStringSetting(L"lyricsFontCustom");
+    if (customLyr && customLyr[0] != L'\0') {
+        s.lyricsFont = customLyr;
+    } else {
+        PCWSTR lp = Wh_GetStringSetting(L"lyricsFont");
+        if (lp) {
+            if (wcscmp(lp, L"segoe_display") == 0) s.lyricsFont = L"Segoe UI Variable Display";
+            else if (wcscmp(lp, L"segoe_ui") == 0) s.lyricsFont = L"Segoe UI";
+            else if (wcscmp(lp, L"calibri") == 0) s.lyricsFont = L"Calibri";
+            else if (wcscmp(lp, L"georgia") == 0) s.lyricsFont = L"Georgia";
+            else if (wcscmp(lp, L"tahoma") == 0) s.lyricsFont = L"Tahoma";
+            else s.lyricsFont = L"Dubai";
+            Wh_FreeStringSetting(lp);
+        }
+    }
+    Wh_FreeStringSetting(customLyr);
+
+    int lfs = Wh_GetIntSetting(L"lyricsFontSize");
+    s.lyricsFontSize = (lfs >= 28 && lfs <= 60) ? (float)lfs : 42.0f;
+
+    int loff = Wh_GetIntSetting(L"lyricsOffsetMs");
+    s.lyricsOffsetMs = std::clamp(loff, -2000, 2000);
+
+    s.scrollVolume = Wh_GetIntSetting(L"scrollVolume") != 0;
+    s.middleClickMute = Wh_GetIntSetting(L"middleClickMute") != 0;
+    s.autoHideDockInMusicScene = Wh_GetIntSetting(L"autoHideDockInMusicScene") != 0;
+
+    // Built-in bug fixes — always enabled without cluttering Windhawk Settings
+    s.fixBackgroundAppsIcon = true;
+    s.trayChevronOffsetX = 38.0f;
+    s.toggleBgAppsOnSecondClick = true;
+    s.nativeTrayContextMenu = true;
+    s.fixElevatedAppStuck = true;
+    s.fixArabicLyrics = true;
+    s.customClockFont = true;
+    s.clockStretch = DWRITE_FONT_STRETCH_NORMAL;
+
+    PCWSTR customFont = Wh_GetStringSetting(L"clockFontCustom");
+    if (customFont && customFont[0] != L'\0') {
+        s.clockFont = customFont;
+    } else {
+        PCWSTR preset = Wh_GetStringSetting(L"clockFont");
+        if (preset) {
+            if (wcscmp(preset, L"segoe_display") == 0) s.clockFont = L"Segoe UI Variable Display";
+            else if (wcscmp(preset, L"segoe_light") == 0) s.clockFont = L"Segoe UI Light";
+            else if (wcscmp(preset, L"dubai") == 0) s.clockFont = L"Dubai";
+            else if (wcscmp(preset, L"georgia") == 0) s.clockFont = L"Georgia";
+            else if (wcscmp(preset, L"trebuchet") == 0) s.clockFont = L"Trebuchet MS";
+            else if (wcscmp(preset, L"cascadia") == 0) s.clockFont = L"Cascadia Mono";
+            else if (wcscmp(preset, L"calibri") == 0) s.clockFont = L"Calibri";
+            else if (wcscmp(preset, L"bahnschrift") == 0) s.clockFont = L"Bahnschrift";
+            else s.clockFont = L"Segoe UI";
+        }
+        Wh_FreeStringSetting(preset);
+    }
+    Wh_FreeStringSetting(customFont);
+
+    PCWSTR wt = Wh_GetStringSetting(L"clockWeight");
+    if (wt) {
+        if (wcscmp(wt, L"light") == 0) s.clockWeight = DWRITE_FONT_WEIGHT_LIGHT;
+        else if (wcscmp(wt, L"regular") == 0) s.clockWeight = DWRITE_FONT_WEIGHT_NORMAL;
+        else if (wcscmp(wt, L"semibold") == 0) s.clockWeight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+        else s.clockWeight = DWRITE_FONT_WEIGHT_BOLD;
+        Wh_FreeStringSetting(wt);
+    }
+
+    int scale = Wh_GetIntSetting(L"clockSizeScale");
+    if (scale < 60 || scale > 140) scale = 100;
+    s.clockSizeScale = scale / 100.0f;
+
+    std::lock_guard<std::mutex> lk(g_cfgMtx);
+    g_cfg = std::move(s);
+}
+
+static Settings GetSettingsCopy() {
+    std::lock_guard<std::mutex> lk(g_cfgMtx);
+    return g_cfg;
+}
+
+// ============================================================================
+// UNICODE / ARABIC / UTF-8 / URL / JSON HELPERS
+// ============================================================================
+static bool IsArabicCodePoint(wchar_t c) {
+    return (c >= 0x0600 && c <= 0x06FF) ||
+           (c >= 0x0750 && c <= 0x077F) ||
+           (c >= 0x08A0 && c <= 0x08FF) ||
+           (c >= 0xFB50 && c <= 0xFDFF) ||
+           (c >= 0xFE70 && c <= 0xFEFF);
+}
+
+static bool ContainsArabic(const std::wstring& s) {
+    for (wchar_t c : s) {
+        if (IsArabicCodePoint(c)) return true;
+    }
+    return false;
+}
+
+static bool IsArabicLyricFragment(const std::wstring& s) {
+    if (s.empty() || s.size() > 3) return false;
+    bool hasAr = false;
+    for (wchar_t c : s) {
+        if (IsArabicCodePoint(c)) { hasAr = true; continue; }
+        if (c == L' ' || c == L'\u060C' || c == L'\u061F' || c == L'\u061B' ||
+            c == L'!' || c == L'?' || c == L'.' || c == L',' || c == L'-')
+            continue;
+        return false;
+    }
+    return hasAr;
+}
+
+static bool IsArabicPunctOnly(const std::wstring& s) {
+    if (s.size() != 1) return false;
+    wchar_t c = s[0];
+    return c == L'\u060C' || c == L'\u061F' || c == L'\u061B' || c == L'!' || c == L'?';
+}
+
+static bool IsTwoLetterLangCode(const std::wstring& s) {
+    return s.size() == 2 &&
+           s[0] >= L'A' && s[0] <= L'Z' &&
+           s[1] >= L'A' && s[1] <= L'Z';
+}
+
+static float ColorLuma(const D2D1_COLOR_F& c) {
+    return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+}
+
+static D2D1_POINT_2F TransformPt(const D2D1_MATRIX_3X2_F& m, D2D1_POINT_2F p) {
+    return D2D1::Point2F(p.x * m._11 + p.y * m._21 + m._31, p.x * m._12 + p.y * m._22 + m._32);
+}
+
+static std::string WideToUtf8(const std::wstring& ws) {
+    if (ws.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, ws.data(), (int)ws.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws.data(), (int)ws.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+static std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring ws(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), ws.data(), n);
+    return ws;
+}
+
+static std::wstring UrlEncodeWide(const std::wstring& ws) {
+    std::string u8 = WideToUtf8(ws);
+    std::wstring out;
+    const wchar_t hex[] = L"0123456789ABCDEF";
+    for (unsigned char c : u8) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back((wchar_t)c);
+        } else {
+            out.push_back(L'%');
+            out.push_back(hex[c >> 4]);
+            out.push_back(hex[c & 15]);
+        }
+    }
+    return out;
+}
+
+static std::wstring TrimW(const std::wstring& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == L' ' || s[a] == L'\t' || s[a] == L'\r' || s[a] == L'\n')) a++;
+    while (b > a && (s[b - 1] == L' ' || s[b - 1] == L'\t' || s[b - 1] == L'\r' || s[b - 1] == L'\n')) b--;
+    return s.substr(a, b - a);
+}
+
+static std::string DecodeJsonStringAt(const std::string& json, size_t openQuotePos, size_t* outEndPos) {
+    std::string out;
+    size_t i = openQuotePos + 1;
+    while (i < json.size()) {
+        char c = json[i++];
+        if (c == '"') {
+            if (outEndPos) *outEndPos = i;
+            return out;
+        }
+        if (c == '\\' && i < json.size()) {
+            char e = json[i++];
+            if (e == '"' || e == '\\' || e == '/') out.push_back(e);
+            else if (e == 'n') out.push_back('\n');
+            else if (e == 'r') out.push_back('\r');
+            else if (e == 't') out.push_back('\t');
+            else if (e == 'u' && i + 4 <= json.size()) {
+                uint32_t cp = 0;
+                for (int k = 0; k < 4; k++) {
+                    char h = json[i + k];
+                    cp <<= 4;
+                    if (h >= '0' && h <= '9') cp |= (uint32_t)(h - '0');
+                    else if (h >= 'a' && h <= 'f') cp |= (uint32_t)(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') cp |= (uint32_t)(h - 'A' + 10);
+                }
+                i += 4;
+                // Handle UTF-16 surrogate pair
+                if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 <= json.size() && json[i] == '\\' && json[i + 1] == 'u') {
+                    uint32_t lo = 0;
+                    for (int k = 0; k < 4; k++) {
+                        char h = json[i + 2 + k];
+                        lo <<= 4;
+                        if (h >= '0' && h <= '9') lo |= (uint32_t)(h - '0');
+                        else if (h >= 'a' && h <= 'f') lo |= (uint32_t)(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') lo |= (uint32_t)(h - 'A' + 10);
+                    }
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+                        i += 6;
+                    }
+                }
+                if (cp < 0x80) out.push_back((char)cp);
+                else if (cp < 0x800) {
+                    out.push_back((char)(0xC0 | (cp >> 6)));
+                    out.push_back((char)(0x80 | (cp & 0x3F)));
+                } else if (cp < 0x10000) {
+                    out.push_back((char)(0xE0 | (cp >> 12)));
+                    out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+                    out.push_back((char)(0x80 | (cp & 0x3F)));
+                } else {
+                    out.push_back((char)(0xF0 | (cp >> 18)));
+                    out.push_back((char)(0x80 | ((cp >> 12) & 0x3F)));
+                    out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+                    out.push_back((char)(0x80 | (cp & 0x3F)));
+                }
+            }
+        } else {
+            out.push_back(c);
+        }
+    }
+    if (outEndPos) *outEndPos = i;
+    return out;
+}
+
+static bool ExtractJsonStringField(const std::string& json, size_t startPos, size_t endPos, const char* key, std::string* outVal, size_t* outNext = nullptr) {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t p = json.find(pat, startPos);
+    if (p == std::string::npos || p >= endPos) return false;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos || p >= endPos) return false;
+    p++;
+    while (p < endPos && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) p++;
+    if (p >= endPos || json[p] != '"') return false;
+    size_t next = p;
+    *outVal = DecodeJsonStringAt(json, p, &next);
+    if (outNext) *outNext = next;
+    return true;
+}
+
+static bool ExtractJsonIntField(const std::string& json, size_t startPos, size_t endPos, const char* key, int64_t* outVal) {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t p = json.find(pat, startPos);
+    if (p == std::string::npos || p >= endPos) return false;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos || p >= endPos) return false;
+    p++;
+    while (p < endPos && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) p++;
+    if (p >= endPos) return false;
+    char* endPtr = nullptr;
+    double v = strtod(json.c_str() + p, &endPtr);
+    if (endPtr == json.c_str() + p) return false;
+    *outVal = (int64_t)std::llround(v);
+    return true;
+}
+
+// ============================================================================
+// REWORKED MULTI-SOURCE SYNCED LYRICS ENGINE + PURE-COM WINDOWS SMTC SYNC
+// ============================================================================
+struct LyricLine {
+    int64_t timeMs = 0;
+    int64_t durationMs = 3500;
+    std::wstring text;
+    bool isRtl = false;
+};
+
+struct LiveLyricsState {
+    std::wstring trackKey;
+    std::wstring title;
+    std::wstring artist;
+    std::wstring sourceLabel;
+    int64_t durationMs = 0;
+    int64_t basePosMs = 0;
+    int64_t lastUpdateFileTime = 0;
+    bool isPlaying = false;
+    bool loading = false;
+    bool isSynced = false;
+    std::vector<LyricLine> lines;
+};
+
+static std::mutex g_lyrMtx;
+static LiveLyricsState g_lyr;
+static HANDLE g_smtcThread = nullptr;
+static std::atomic<bool> g_smtcStop{false};
+
+// Smooth 60fps animation state for the right-side Apple Music lyrics renderer
+struct LyricsAnimState {
+    std::wstring trackKey;
+    float smoothLineIdx = 0.0f;
+    ULONGLONG lastFrameTick = 0;
+    std::vector<float> lineScale;
+    std::vector<float> lineAlpha;
+};
+static LyricsAnimState g_lyrAnim;
+
+static int64_t NowWindowsFileTime() {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u{};
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (int64_t)u.QuadPart;
+}
+
+static int64_t ComputeInterpolatedPositionMs(const LiveLyricsState& st, int offsetMs) {
+    int64_t pos = st.basePosMs;
+    if (st.isPlaying && st.lastUpdateFileTime > 0) {
+        int64_t delta100ns = NowWindowsFileTime() - st.lastUpdateFileTime;
+        if (delta100ns > 0 && delta100ns < 6000000000LL) { // clamp <= 10 min
+            pos += delta100ns / 10000LL;
+        }
+    }
+    pos += offsetMs;
+    if (pos < 0) pos = 0;
+    return pos;
+}
+
+static std::string WinHttpGetString(const wchar_t* host, const wchar_t* pathAndQuery, bool useHttps = true) {
+    std::string result;
+    HINTERNET hSess = WinHttpOpen(L"GlassDockEnhancements/3.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSess) return result;
+    WinHttpSetTimeouts(hSess, 4000, 5000, 5000, 6000);
+
+    HINTERNET hConn = WinHttpConnect(hSess, host, useHttps ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
+    if (hConn) {
+        HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", pathAndQuery, nullptr, WINHTTP_NO_REFERER,
+            WINHTTP_DEFAULT_ACCEPT_TYPES, useHttps ? WINHTTP_FLAG_SECURE : 0);
+        if (hReq) {
+            if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(hReq, nullptr)) {
+                DWORD statusCode = 0, sz = sizeof(statusCode);
+                WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+                if (statusCode == 200) {
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && result.size() < 512 * 1024) {
+                        size_t cur = result.size();
+                        result.resize(cur + avail);
+                        DWORD read = 0;
+                        if (WinHttpReadData(hReq, result.data() + cur, avail, &read)) {
+                            result.resize(cur + read);
+                        } else {
+                            result.resize(cur);
+                            break;
+                        }
+                    }
+                }
+            }
+            WinHttpCloseHandle(hReq);
+        }
+        WinHttpCloseHandle(hConn);
+    }
+    WinHttpCloseHandle(hSess);
+    return result;
+}
+
+static std::vector<LyricLine> ParseLrcText(const std::wstring& lrc) {
+    std::vector<LyricLine> out;
+    size_t pos = 0;
+    while (pos < lrc.size()) {
+        size_t nl = lrc.find(L'\n', pos);
+        if (nl == std::wstring::npos) nl = lrc.size();
+        std::wstring line = TrimW(lrc.substr(pos, nl - pos));
+        pos = nl + 1;
+        if (line.empty()) continue;
+
+        std::vector<int64_t> stamps;
+        size_t p = 0;
+        while (p < line.size() && line[p] == L'[') {
+            size_t cl = line.find(L']', p);
+            if (cl == std::wstring::npos) break;
+            std::wstring tag = line.substr(p + 1, cl - p - 1);
+            int mm = 0, ss = 0, frac = 0;
+            size_t colon = tag.find(L':');
+            if (colon != std::wstring::npos && colon >= 1 && iswdigit(tag[0])) {
+                mm = _wtoi(tag.substr(0, colon).c_str());
+                std::wstring rest = tag.substr(colon + 1);
+                size_t dot = rest.find_first_of(L".:");
+                if (dot != std::wstring::npos) {
+                    ss = _wtoi(rest.substr(0, dot).c_str());
+                    std::wstring fstr = rest.substr(dot + 1);
+                    if (fstr.size() == 1) frac = _wtoi(fstr.c_str()) * 100;
+                    else if (fstr.size() == 2) frac = _wtoi(fstr.c_str()) * 10;
+                    else frac = _wtoi(fstr.substr(0, 3).c_str());
+                } else {
+                    ss = _wtoi(rest.c_str());
+                }
+                stamps.push_back((int64_t)mm * 60000LL + (int64_t)ss * 1000LL + frac);
+            }
+            p = cl + 1;
+        }
+        std::wstring text = TrimW(line.substr(p));
+        if (!stamps.empty() && !text.empty()) {
+            for (int64_t ts : stamps) {
+                out.push_back(LyricLine{ ts, 3500, text, ContainsArabic(text) });
+            }
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const LyricLine& a, const LyricLine& b) { return a.timeMs < b.timeMs; });
+    for (size_t i = 0; i + 1 < out.size(); i++) {
+        int64_t d = out[i + 1].timeMs - out[i].timeMs;
+        out[i].durationMs = std::clamp(d, 800LL, 12000LL);
+    }
+    return out;
+}
+
+static std::vector<LyricLine> ParseLyricsPlusJson(const std::string& json, std::wstring* outSource) {
+    std::vector<LyricLine> out;
+    std::string src;
+    if (ExtractJsonStringField(json, 0, std::min<size_t>(json.size(), 600), "source", &src) && !src.empty()) {
+        *outSource = Utf8ToWide(src);
+    } else {
+        *outSource = L"LyricsPlus";
+    }
+
+    size_t arrPos = json.find("\"lyrics\"");
+    if (arrPos == std::string::npos) return out;
+    arrPos = json.find('[', arrPos);
+    if (arrPos == std::string::npos) return out;
+
+    // Walk top-level objects inside "lyrics": [ { ... }, { ... } ]
+    size_t i = arrPos + 1;
+    while (i < json.size()) {
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n' || json[i] == ',')) i++;
+        if (i >= json.size() || json[i] == ']') break;
+        if (json[i] != '{') { i++; continue; }
+
+        int depth = 0;
+        bool inStr = false;
+        size_t objStart = i;
+        while (i < json.size()) {
+            char c = json[i++];
+            if (inStr) {
+                if (c == '\\' && i < json.size()) i++;
+                else if (c == '"') inStr = false;
+            } else {
+                if (c == '"') inStr = true;
+                else if (c == '{') depth++;
+                else if (c == '}') { depth--; if (depth == 0) break; }
+            }
+        }
+        size_t objEnd = i;
+
+        int64_t timeMs = -1, durMs = 3500;
+        std::string txtU8;
+        // Look up "time", "duration", and top-level "text" (find "text" BEFORE "syllabus" so we don't grab a syllable's text!)
+        size_t sylPos = json.find("\"syllabus\"", objStart);
+        size_t searchEnd = (sylPos != std::string::npos && sylPos < objEnd) ? sylPos : objEnd;
+        bool hasTime = ExtractJsonIntField(json, objStart, searchEnd, "time", &timeMs);
+        ExtractJsonIntField(json, objStart, searchEnd, "duration", &durMs);
+        bool hasText = ExtractJsonStringField(json, objStart, searchEnd, "text", &txtU8);
+        if (!hasText && searchEnd < objEnd) {
+            // Sometimes "text" appears after "syllabus": find the LAST "text" in the object if needed
+            size_t tail = json.rfind("\"text\"", objEnd);
+            if (tail != std::string::npos && tail > sylPos) {
+                hasText = ExtractJsonStringField(json, tail, objEnd, "text", &txtU8);
+            }
+        }
+        if (hasTime && hasText) {
+            std::wstring wt = TrimW(Utf8ToWide(txtU8));
+            if (!wt.empty()) {
+                out.push_back(LyricLine{ timeMs, std::clamp(durMs, 800LL, 15000LL), wt, ContainsArabic(wt) });
+            }
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const LyricLine& a, const LyricLine& b) { return a.timeMs < b.timeMs; });
+    return out;
+}
+
+static uint64_t Fnv1aHashW(const std::wstring& s) {
+    uint64_t h = 14695981039346656037ULL;
+    for (wchar_t c : s) {
+        h ^= (uint64_t)towlower(c);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static std::wstring GetLyricsCacheFilePath(const std::wstring& trackKey) {
+    wchar_t appData[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) == 0) return {};
+    std::wstring dir = std::wstring(appData) + L"\\glass-dock\\mod-lyrics-cache";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    wchar_t hex[32]{};
+    swprintf_s(hex, L"\\%016llx.txt", (unsigned long long)Fnv1aHashW(trackKey));
+    return dir + hex;
+}
+
+static bool LoadLyricsFromDiskCache(const std::wstring& trackKey, std::vector<LyricLine>* outLines, bool* outSynced, std::wstring* outSource) {
+    std::wstring path = GetLyricsCacheFilePath(trackKey);
+    if (path.empty()) return false;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 512 * 1024) { fclose(f); return false; }
+    std::string data(sz, '\0');
+    fread(data.data(), 1, sz, f);
+    fclose(f);
+
+    std::wstring ws = Utf8ToWide(data);
+    size_t pos = 0;
+    // Header: SYNCED|PLAIN \t SOURCE
+    size_t nl = ws.find(L'\n');
+    if (nl == std::wstring::npos) return false;
+    std::wstring hdr = TrimW(ws.substr(0, nl));
+    size_t tab = hdr.find(L'\t');
+    *outSynced = (hdr.rfind(L"SYNCED", 0) == 0);
+    *outSource = (tab != std::wstring::npos) ? (hdr.substr(tab + 1) + L" (Cached)") : L"Cached";
+    pos = nl + 1;
+
+    outLines->clear();
+    while (pos < ws.size()) {
+        size_t e = ws.find(L'\n', pos);
+        if (e == std::wstring::npos) e = ws.size();
+        std::wstring ln = TrimW(ws.substr(pos, e - pos));
+        pos = e + 1;
+        size_t t1 = ln.find(L'\t');
+        if (t1 == std::wstring::npos) continue;
+        size_t t2 = ln.find(L'\t', t1 + 1);
+        if (t2 == std::wstring::npos) continue;
+        int64_t ts = _wtoi64(ln.substr(0, t1).c_str());
+        int64_t dur = _wtoi64(ln.substr(t1 + 1, t2 - t1 - 1).c_str());
+        std::wstring txt = ln.substr(t2 + 1);
+        if (!txt.empty()) {
+            outLines->push_back(LyricLine{ ts, dur, txt, ContainsArabic(txt) });
+        }
+    }
+    return !outLines->empty();
+}
+
+static void SaveLyricsToDiskCache(const std::wstring& trackKey, const std::vector<LyricLine>& lines, bool synced, const std::wstring& source) {
+    if (lines.empty()) return;
+    std::wstring path = GetLyricsCacheFilePath(trackKey);
+    if (path.empty()) return;
+    std::wstring out = (synced ? L"SYNCED\t" : L"PLAIN\t") + source + L"\n";
+    for (const auto& ln : lines) {
+        wchar_t buf[64]{};
+        swprintf_s(buf, L"%lld\t%lld\t", (long long)ln.timeMs, (long long)ln.durationMs);
+        out += buf;
+        out += ln.text;
+        out += L"\n";
+    }
+    std::string u8 = WideToUtf8(out);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+        fwrite(u8.data(), 1, u8.size(), f);
+        fclose(f);
+    }
+}
+
+static void FetchBestLyricsForTrack(const std::wstring& trackKey, const std::wstring& title, const std::wstring& artist, int64_t durationMs) {
+    std::vector<LyricLine> lines;
+    bool synced = false;
+    std::wstring source;
+
+    // 0. Local disk cache (0 KB internet, <1ms!)
+    if (LoadLyricsFromDiskCache(trackKey, &lines, &synced, &source)) {
+        std::lock_guard<std::mutex> lk(g_lyrMtx);
+        if (g_lyr.trackKey == trackKey) {
+            g_lyr.lines = std::move(lines);
+            g_lyr.isSynced = synced;
+            g_lyr.sourceLabel = source;
+            g_lyr.loading = false;
+        }
+        return;
+    }
+
+    int64_t durSec = durationMs / 1000;
+    std::wstring encT = UrlEncodeWide(title);
+    std::wstring encA = UrlEncodeWide(artist);
+
+    // 1. Primary: LyricsPlus v2 (Apple Music + Musixmatch + Deezer + Spotify — best Arabic & global coverage!)
+    {
+        std::wstring q = L"/v2/lyrics/get?title=" + encT + L"&artist=" + encA;
+        if (durSec > 10) q += L"&duration=" + std::to_wstring(durSec);
+        std::string resp = WinHttpGetString(L"lyricsplus.binimum.org", q.c_str(), true);
+        if (!resp.empty()) {
+            lines = ParseLyricsPlusJson(resp, &source);
+            if (!lines.empty()) synced = true;
+        }
+    }
+
+    // 2. Fallback: LRCLIB (/api/get exact -> /api/search fuzzy with duration preference!)
+    if (lines.empty()) {
+        std::wstring q = L"/api/get?track_name=" + encT + L"&artist_name=" + encA;
+        if (durSec > 10) q += L"&duration=" + std::to_wstring(durSec);
+        std::string resp = WinHttpGetString(L"lrclib.net", q.c_str(), true);
+        if (!resp.empty()) {
+            std::string syncU8, plainU8;
+            if (ExtractJsonStringField(resp, 0, resp.size(), "syncedLyrics", &syncU8) && !syncU8.empty()) {
+                lines = ParseLrcText(Utf8ToWide(syncU8));
+                if (!lines.empty()) { synced = true; source = L"LRCLIB"; }
+            } else if (ExtractJsonStringField(resp, 0, resp.size(), "plainLyrics", &plainU8) && !plainU8.empty()) {
+                std::wstring pl = Utf8ToWide(plainU8);
+                size_t p = 0; int64_t idx = 0;
+                while (p < pl.size()) {
+                    size_t nl = pl.find(L'\n', p);
+                    if (nl == std::wstring::npos) nl = pl.size();
+                    std::wstring ln = TrimW(pl.substr(p, nl - p));
+                    p = nl + 1;
+                    if (!ln.empty()) lines.push_back(LyricLine{ idx++ * 4000, 4000, ln, ContainsArabic(ln) });
+                }
+                if (!lines.empty()) { synced = false; source = L"LRCLIB (Unsynced)"; }
+            }
+        }
+    }
+    if (lines.empty()) {
+        std::wstring q = L"/api/search?q=" + UrlEncodeWide(artist + L" " + title);
+        std::string resp = WinHttpGetString(L"lrclib.net", q.c_str(), true);
+        if (!resp.empty() && resp[0] == '[') {
+            // Scan array entries, prefer syncedLyrics with closest duration
+            size_t i = 1;
+            int64_t bestDiff = 999999;
+            std::vector<LyricLine> bestLines;
+            while (i < resp.size()) {
+                size_t os = resp.find('{', i);
+                if (os == std::string::npos) break;
+                int depth = 0; bool inStr = false; size_t j = os;
+                while (j < resp.size()) {
+                    char c = resp[j++];
+                    if (inStr) { if (c == '\\' && j < resp.size()) j++; else if (c == '"') inStr = false; }
+                    else { if (c == '"') inStr = true; else if (c == '{') depth++; else if (c == '}') { depth--; if (depth == 0) break; } }
+                }
+                i = j;
+                std::string syncU8;
+                if (ExtractJsonStringField(resp, os, j, "syncedLyrics", &syncU8) && !syncU8.empty()) {
+                    int64_t d = durSec;
+                    ExtractJsonIntField(resp, os, j, "duration", &d);
+                    int64_t diff = std::llabs(d - durSec);
+                    if (diff < bestDiff) {
+                        auto parsed = ParseLrcText(Utf8ToWide(syncU8));
+                        if (!parsed.empty()) {
+                            bestDiff = diff;
+                            bestLines = std::move(parsed);
+                        }
+                    }
+                }
+            }
+            if (!bestLines.empty()) {
+                lines = std::move(bestLines);
+                synced = true;
+                source = L"LRCLIB";
+            }
+        }
+    }
+
+    // 3. Fallback: NetEase Cloud Music synced LRC
+    if (lines.empty()) {
+        std::wstring q = L"/api/search/get?type=1&limit=3&s=" + UrlEncodeWide(artist + L" " + title);
+        std::string resp = WinHttpGetString(L"music.163.com", q.c_str(), true);
+        int64_t songId = 0;
+        size_t songsPos = resp.find("\"songs\"");
+        if (songsPos != std::string::npos && ExtractJsonIntField(resp, songsPos, resp.size(), "id", &songId) && songId > 0) {
+            std::wstring lq = L"/api/song/lyric?id=" + std::to_wstring(songId) + L"&lv=1";
+            std::string lresp = WinHttpGetString(L"music.163.com", lq.c_str(), true);
+            size_t lrcPos = lresp.find("\"lrc\"");
+            std::string lrcU8;
+            if (lrcPos != std::string::npos && ExtractJsonStringField(lresp, lrcPos, lresp.size(), "lyric", &lrcU8) && !lrcU8.empty()) {
+                lines = ParseLrcText(Utf8ToWide(lrcU8));
+                if (!lines.empty()) { synced = true; source = L"NetEase"; }
+            }
+        }
+    }
+
+    if (!lines.empty()) {
+        SaveLyricsToDiskCache(trackKey, lines, synced, source);
+        DebugLog("Loaded %zu lyrics lines (%s) for '%ls - %ls' from %ls",
+            lines.size(), synced ? "synced" : "plain", artist.c_str(), title.c_str(), source.c_str());
+    } else {
+        DebugLog("No lyrics found for '%ls - %ls'", artist.c_str(), title.c_str());
+    }
+
+    std::lock_guard<std::mutex> lk(g_lyrMtx);
+    if (g_lyr.trackKey == trackKey) {
+        g_lyr.lines = std::move(lines);
+        g_lyr.isSynced = synced;
+        g_lyr.sourceLabel = source;
+        g_lyr.loading = false;
+    }
+}
+
+// Pure-COM ABI Windows SMTC polling thread (zero WinRT headers, works identically on x64 & x86!)
+struct HSTRING_RAW { int unused; };
+typedef HSTRING_RAW* HSTRING_PTR;
+struct RawComObj { void** vtbl; };
+
+static const GUID IID_IAsyncInfo_Raw = {0x00000036,0x0000,0x0000,{0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+static const GUID IID_SMTCStatics_Raw = {0x2050c4ee,0x11a0,0x57de,{0xae,0xd7,0xc9,0x7c,0x70,0x33,0x82,0x45}};
+static const GUID IID_IStream_Raw = {0x0000000c,0x0000,0x0000,{0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+
+static void SetLatestCoverFromSmtcPixels(const uint8_t* bgra, uint32_t w, uint32_t h); // forward decl
+static bool WaitWinRtAsyncOp(RawComObj* op, int maxMs); // forward decl
+
+static bool LoadSmtcThumbnailCover(RawComObj* mp) {
+    if (!mp) return false;
+    static HMODULE hShcore = LoadLibraryW(L"shcore.dll");
+    using FnCreateStream = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
+    static auto pCreateStream = hShcore ? (FnCreateStream)GetProcAddress(hShcore, "CreateStreamOverRandomAccessStream") : nullptr;
+    if (!pCreateStream) return false;
+
+    using FnReq = HRESULT(STDMETHODCALLTYPE*)(void*, void**);
+    using FnRel = ULONG(STDMETHODCALLTYPE*)(void*);
+    RawComObj* thumb = nullptr;
+    if (FAILED(((FnReq)mp->vtbl[15])(mp, (void**)&thumb)) || !thumb) return false;
+
+    bool ok = false;
+    RawComObj* opStream = nullptr;
+    if (SUCCEEDED(((FnReq)thumb->vtbl[6])(thumb, (void**)&opStream)) && opStream) {
+        if (WaitWinRtAsyncOp(opStream, 1500)) {
+            RawComObj* ras = nullptr;
+            if (SUCCEEDED(((FnReq)opStream->vtbl[8])(opStream, (void**)&ras)) && ras) {
+                IStream* istm = nullptr;
+                if (SUCCEEDED(pCreateStream((IUnknown*)ras, IID_IStream_Raw, (void**)&istm)) && istm) {
+                    IWICImagingFactory* wf = nullptr;
+                    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wf))) && wf) {
+                        IWICBitmapDecoder* dec = nullptr;
+                        if (SUCCEEDED(wf->CreateDecoderFromStream(istm, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                            IWICBitmapFrameDecode* fr = nullptr;
+                            if (SUCCEEDED(dec->GetFrame(0, &fr)) && fr) {
+                                UINT w = 0, h = 0;
+                                if (SUCCEEDED(fr->GetSize(&w, &h)) && w >= 32 && h >= 32 && w <= 2048 && h <= 2048) {
+                                    IWICFormatConverter* conv = nullptr;
+                                    if (SUCCEEDED(wf->CreateFormatConverter(&conv)) && conv) {
+                                        if (SUCCEEDED(conv->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0f, WICBitmapPaletteTypeMedianCut))) {
+                                            UINT stride = w * 4;
+                                            std::vector<uint8_t> buf((size_t)stride * h);
+                                            if (SUCCEEDED(conv->CopyPixels(nullptr, stride, (UINT)buf.size(), buf.data()))) {
+                                                SetLatestCoverFromSmtcPixels(buf.data(), (uint32_t)w, (uint32_t)h);
+                                                ok = true;
+                                            }
+                                        }
+                                        conv->Release();
+                                    }
+                                }
+                                fr->Release();
+                            }
+                            dec->Release();
+                        }
+                        wf->Release();
+                    }
+                    istm->Release();
+                }
+                ((FnRel)ras->vtbl[2])(ras);
+            }
+        }
+        ((FnRel)opStream->vtbl[2])(opStream);
+    }
+    ((FnRel)thumb->vtbl[2])(thumb);
+    return ok;
+}
+
+static bool WaitWinRtAsyncOp(RawComObj* op, int maxMs = 1500) {
+    if (!op) return false;
+    using FnQI = HRESULT(STDMETHODCALLTYPE*)(void*, REFIID, void**);
+    using FnGetStatus = HRESULT(STDMETHODCALLTYPE*)(void*, int*);
+    using FnRel = ULONG(STDMETHODCALLTYPE*)(void*);
+    RawComObj* ai = nullptr;
+    if (FAILED(((FnQI)op->vtbl[0])(op, IID_IAsyncInfo_Raw, (void**)&ai)) || !ai) return false;
+    int status = 0;
+    for (int i = 0; i < maxMs / 10; i++) {
+        status = 0;
+        ((FnGetStatus)ai->vtbl[7])(ai, &status);
+        if (status != 0) break;
+        Sleep(10);
+    }
+    ((FnRel)ai->vtbl[2])(ai);
+    return status == 1;
+}
+
+static bool IsMusicSceneOpenWithoutVideo(); // forward decl
+
+static DWORD WINAPI SmtcLyricsWorkerThread(LPVOID) {
+    HMODULE hComb = LoadLibraryW(L"combase.dll");
+    if (!hComb) return 0;
+    using FnRoInit = HRESULT(WINAPI*)(int);
+    using FnRoGetAF = HRESULT(WINAPI*)(HSTRING_PTR, REFIID, void**);
+    using FnCreateStr = HRESULT(WINAPI*)(const wchar_t*, UINT32, HSTRING_PTR*);
+    using FnDelStr = HRESULT(WINAPI*)(HSTRING_PTR);
+    using FnGetRaw = const wchar_t*(WINAPI*)(HSTRING_PTR, UINT32*);
+    using FnReqAsync = HRESULT(STDMETHODCALLTYPE*)(void*, void**);
+    using FnGetRes = HRESULT(STDMETHODCALLTYPE*)(void*, void**);
+    using FnGetI32 = HRESULT(STDMETHODCALLTYPE*)(void*, int32_t*);
+    using FnGetI64 = HRESULT(STDMETHODCALLTYPE*)(void*, int64_t*);
+    using FnGetStr = HRESULT(STDMETHODCALLTYPE*)(void*, HSTRING_PTR*);
+    using FnRel = ULONG(STDMETHODCALLTYPE*)(void*);
+
+    auto pRoInit = (FnRoInit)GetProcAddress(hComb, "RoInitialize");
+    auto pRoGetAF = (FnRoGetAF)GetProcAddress(hComb, "RoGetActivationFactory");
+    auto pCreateStr = (FnCreateStr)GetProcAddress(hComb, "WindowsCreateString");
+    auto pDelStr = (FnDelStr)GetProcAddress(hComb, "WindowsDeleteString");
+    auto pGetRaw = (FnGetRaw)GetProcAddress(hComb, "WindowsGetStringRawBuffer");
+    if (!pRoInit || !pRoGetAF || !pCreateStr || !pDelStr || !pGetRaw) return 0;
+
+    pRoInit(1); // RO_INIT_MULTITHREADED
+
+    const wchar_t* cls = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+    HSTRING_PTR hCls = nullptr;
+    pCreateStr(cls, (UINT32)wcslen(cls), &hCls);
+    RawComObj* statics = nullptr;
+    HRESULT hr = pRoGetAF(hCls, IID_SMTCStatics_Raw, (void**)&statics);
+    pDelStr(hCls);
+    if (FAILED(hr) || !statics) return 0;
+
+    RawComObj* mgr = nullptr;
+    RawComObj* opMgr = nullptr;
+    if (SUCCEEDED(((FnReqAsync)statics->vtbl[6])(statics, (void**)&opMgr)) && opMgr) {
+        if (WaitWinRtAsyncOp(opMgr, 3000)) {
+            ((FnGetRes)opMgr->vtbl[8])(opMgr, (void**)&mgr);
+        }
+        ((FnRel)opMgr->vtbl[2])(opMgr);
+    }
+    ((FnRel)statics->vtbl[2])(statics);
+    if (!mgr) return 0;
+
+    std::wstring lastKey;
+    while (!g_smtcStop.load()) {
+        bool sceneActive = IsMusicSceneOpenWithoutVideo();
+        bool revampOn = GetSettingsCopy().musicSceneRevamp;
+        if (revampOn) {
+            RawComObj* sess = nullptr;
+            if (SUCCEEDED(((FnGetRes)mgr->vtbl[6])(mgr, (void**)&sess)) && sess) {
+                bool isPlaying = false;
+                int64_t posMs = 0, durMs = 0, updFt = 0;
+
+                RawComObj* pb = nullptr;
+                if (SUCCEEDED(((FnGetRes)sess->vtbl[9])(sess, (void**)&pb)) && pb) {
+                    int32_t st = 0;
+                    ((FnGetI32)pb->vtbl[7])(pb, &st);
+                    isPlaying = (st == 4);
+                    ((FnRel)pb->vtbl[2])(pb);
+                }
+
+                RawComObj* tl = nullptr;
+                if (SUCCEEDED(((FnGetRes)sess->vtbl[8])(sess, (void**)&tl)) && tl) {
+                    int64_t endT = 0, posT = 0;
+                    ((FnGetI64)tl->vtbl[7])(tl, &endT);
+                    ((FnGetI64)tl->vtbl[10])(tl, &posT);
+                    ((FnGetI64)tl->vtbl[11])(tl, &updFt);
+                    durMs = endT / 10000LL;
+                    posMs = posT / 10000LL;
+                    ((FnRel)tl->vtbl[2])(tl);
+                }
+
+                std::wstring title, artist;
+                bool loadedThumb = false;
+                RawComObj* opProps = nullptr;
+                if (SUCCEEDED(((FnReqAsync)sess->vtbl[7])(sess, (void**)&opProps)) && opProps) {
+                    if (WaitWinRtAsyncOp(opProps, 800)) {
+                        RawComObj* mp = nullptr;
+                        if (SUCCEEDED(((FnGetRes)opProps->vtbl[8])(opProps, (void**)&mp)) && mp) {
+                            HSTRING_PTR hsT = nullptr, hsA = nullptr;
+                            ((FnGetStr)mp->vtbl[6])(mp, &hsT);
+                            ((FnGetStr)mp->vtbl[9])(mp, &hsA);
+                            UINT32 lt = 0, la = 0;
+                            if (hsT) { title = pGetRaw(hsT, &lt); pDelStr(hsT); }
+                            if (hsA) { artist = pGetRaw(hsA, &la); pDelStr(hsA); }
+                            if (!title.empty()) {
+                                std::wstring probeKey = artist + L"||" + title;
+                                if (probeKey != lastKey) {
+                                    loadedThumb = LoadSmtcThumbnailCover(mp);
+                                }
+                            }
+                            ((FnRel)mp->vtbl[2])(mp);
+                        }
+                    }
+                    ((FnRel)opProps->vtbl[2])(opProps);
+                }
+                (void)loadedThumb;
+                ((FnRel)sess->vtbl[2])(sess);
+
+                if (!title.empty()) {
+                    std::wstring key = artist + L"||" + title;
+                    bool trackChanged = (key != lastKey);
+                    {
+                        std::lock_guard<std::mutex> lk(g_lyrMtx);
+                        g_lyr.basePosMs = posMs;
+                        g_lyr.durationMs = durMs;
+                        g_lyr.lastUpdateFileTime = updFt > 0 ? updFt : NowWindowsFileTime();
+                        g_lyr.isPlaying = isPlaying;
+                        if (trackChanged) {
+                            g_lyr.trackKey = key;
+                            g_lyr.title = title;
+                            g_lyr.artist = artist;
+                            g_lyr.lines.clear();
+                            g_lyr.isSynced = false;
+                            g_lyr.sourceLabel.clear();
+                            g_lyr.loading = true;
+                        }
+                    }
+                    if (trackChanged) {
+                        lastKey = key;
+                        FetchBestLyricsForTrack(key, title, artist, durMs);
+                    }
+                }
+            }
+        }
+        Sleep(sceneActive ? 220 : 900);
+    }
+
+    ((FnRel)mgr->vtbl[2])(mgr);
+    return 0;
+}
+
+// ============================================================================
+// BACKGROUND APPS POPUP TRACKING + NATIVE RIGHT-CLICK MENU DISPATCH
+// ============================================================================
+struct BgAppScreenRow {
+    std::wstring label;
+    int yTop;
+    int yBottom;
+};
+
+static std::mutex g_uiMtx;
+static int g_chevronScreenX = -1000;
+static int g_chevronScreenY = -1000;
+static ULONGLONG g_lastChevronTick = 0;
+static ULONGLONG g_lastBgAppsDrawTick = 0;
+static RECT g_bgAppsMenuRect{};
+static std::vector<BgAppScreenRow> g_bgAppsRows;
+
+static std::wstring ToLowerTrim(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        if (c == L'.' || c == L'_' || c == L'-') out.push_back(L' ');
+        else out.push_back((wchar_t)towlower(c));
+    }
+    while (!out.empty() && out.front() == L' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+}
+
+static std::wstring BaseNameNoExt(const std::wstring& path) {
+    size_t sl = path.find_last_of(L"\\/");
+    std::wstring base = (sl == std::wstring::npos) ? path : path.substr(sl + 1);
+    size_t dot = base.find_last_of(L'.');
+    if (dot != std::wstring::npos) base = base.substr(0, dot);
+    return base;
+}
+
+static int ScoreLabelMatch(const std::wstring& rowLabel, const std::wstring& cand) {
+    if (rowLabel.empty() || cand.empty()) return 0;
+    std::wstring a = ToLowerTrim(rowLabel);
+    std::wstring b = ToLowerTrim(cand);
+    if (a.empty() || b.empty()) return 0;
+    if (a == b) return 100;
+    if (b.find(a) != std::wstring::npos || a.find(b) != std::wstring::npos) {
+        return 60 + (int)std::min(a.size(), b.size());
+    }
+    size_t spA = a.find(L' ');
+    std::wstring tokA = (spA == std::wstring::npos) ? a : a.substr(0, spA);
+    if (tokA.size() >= 4 && b.find(tokA) != std::wstring::npos) return 40;
+    return 0;
+}
+
+static bool FindBestTrayEntryForLabel(const std::wstring& label, SharedTrayIcon* outEntry) {
+    if (!OpenOrCreateTrayBridge(false) || !g_trayTbl) return false;
+    if (g_trayMtx) WaitForSingleObject(g_trayMtx, 250);
+
+    int bestScore = 0;
+    int bestIdx = -1;
+    for (int i = 0; i < (int)TRAY_BRIDGE_MAX; i++) {
+        const auto& it = g_trayTbl->items[i];
+        if (!it.inUse) continue;
+        HWND h = (HWND)(uintptr_t)it.hwnd;
+        if (!IsWindow(h)) continue;
+
+        int sc = 0;
+        sc = std::max(sc, ScoreLabelMatch(label, it.fileDesc));
+        sc = std::max(sc, ScoreLabelMatch(label, it.productName));
+        sc = std::max(sc, ScoreLabelMatch(label, it.szTip));
+        sc = std::max(sc, ScoreLabelMatch(label, BaseNameNoExt(it.exePath)));
+        if (sc > bestScore) {
+            bestScore = sc;
+            bestIdx = i;
+        }
+    }
+
+    bool found = false;
+    if (bestIdx >= 0 && bestScore >= 40) {
+        *outEntry = g_trayTbl->items[bestIdx];
+        found = true;
+    }
+    if (g_trayMtx) ReleaseMutex(g_trayMtx);
+    return found;
+}
+
+struct FallbackProcInfo {
+    DWORD pid = 0;
+    std::wstring exePath;
+    std::wstring displayName;
+};
+
+static bool FindRunningProcessForLabel(const std::wstring& label, FallbackProcInfo* outInfo) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    int bestScore = 0;
+    FallbackProcInfo best{};
+
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID <= 4 || pe.th32ProcessID == GetCurrentProcessId()) continue;
+            std::wstring exeBase = BaseNameNoExt(pe.szExeFile);
+            int sc = ScoreLabelMatch(label, exeBase);
+
+            wchar_t fullPath[MAX_PATH]{};
+            wchar_t desc[128]{};
+            wchar_t prod[128]{};
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (hp) {
+                DWORD cch = MAX_PATH;
+                if (QueryFullProcessImageNameW(hp, 0, fullPath, &cch)) {
+                    QueryExeVersionStrings(fullPath, desc, 128, prod, 128);
+                    sc = std::max(sc, ScoreLabelMatch(label, desc));
+                    sc = std::max(sc, ScoreLabelMatch(label, prod));
+                }
+                CloseHandle(hp);
+            }
+            if (sc > bestScore) {
+                bestScore = sc;
+                best.pid = pe.th32ProcessID;
+                best.exePath = fullPath;
+                best.displayName = desc[0] ? desc : (prod[0] ? prod : exeBase);
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (bestScore >= 40 && best.pid != 0) {
+        *outInfo = std::move(best);
+        return true;
+    }
+    return false;
+}
+
+struct FindMainWinCtx { DWORD pid; HWND hwnd; };
+static BOOL CALLBACK EnumProcWindowCb(HWND h, LPARAM lp) {
+    auto* c = (FindMainWinCtx*)lp;
+    DWORD p = 0;
+    GetWindowThreadProcessId(h, &p);
+    if (p == c->pid && GetWindow(h, GW_OWNER) == nullptr) {
+        wchar_t title[128]{};
+        if (GetWindowTextW(h, title, 128) > 0) {
+            c->hwnd = h;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK CloseProcWindowCb(HWND h, LPARAM lp) {
+    DWORD p = 0;
+    GetWindowThreadProcessId(h, &p);
+    if (p == (DWORD)lp) PostMessageW(h, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+static void ShowFallbackBgAppMenu(const std::wstring& label, POINT pt, DWORD knownPid, const std::wstring& knownPath) {
+    FallbackProcInfo info{};
+    info.pid = knownPid;
+    info.exePath = knownPath;
+    info.displayName = label;
+    if (info.pid == 0) FindRunningProcessForLabel(label, &info);
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"GD_TrayFallbackMenu";
+    RegisterClassW(&wc);
+    HWND hOwner = CreateWindowExW(WS_EX_TOOLWINDOW, L"GD_TrayFallbackMenu", L"", WS_POPUP, pt.x, pt.y, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hOwner) return;
+
+    HMENU hMenu = CreatePopupMenu();
+    if (hMenu) {
+        std::wstring openTxt = L"Open " + label;
+        std::wstring quitTxt = L"Quit " + label;
+        AppendMenuW(hMenu, MF_STRING, 1, openTxt.c_str());
+        if (!info.exePath.empty()) AppendMenuW(hMenu, MF_STRING, 2, L"Open file location");
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(hMenu, MF_STRING, 3, quitTxt.c_str());
+
+        SetForegroundWindow(hOwner);
+        UINT cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, hOwner, nullptr);
+        PostMessageW(hOwner, WM_NULL, 0, 0);
+
+        if (cmd == 1 && info.pid) {
+            FindMainWinCtx fc{ info.pid, nullptr };
+            EnumWindows(EnumProcWindowCb, (LPARAM)&fc);
+            if (fc.hwnd) {
+                ShowWindow(fc.hwnd, IsIconic(fc.hwnd) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(fc.hwnd);
+            } else if (!info.exePath.empty()) {
+                ShellExecuteW(nullptr, L"open", info.exePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+        } else if (cmd == 2 && !info.exePath.empty()) {
+            std::wstring arg = L"/select,\"" + info.exePath + L"\"";
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+        } else if (cmd == 3 && info.pid) {
+            EnumWindows(CloseProcWindowCb, (LPARAM)info.pid);
+            HANDLE hp = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, info.pid);
+            if (hp) {
+                if (WaitForSingleObject(hp, 900) == WAIT_TIMEOUT) TerminateProcess(hp, 0);
+                CloseHandle(hp);
+            }
+        }
+        DestroyMenu(hMenu);
+    }
+    DestroyWindow(hOwner);
+}
+
+struct RightClickDispatchArgs {
+    std::wstring label;
+    POINT pt;
+    HWND hGdMenu;
+};
+
+static DWORD WINAPI DispatchTrayRightClickThread(LPVOID param) {
+    auto* args = (RightClickDispatchArgs*)param;
+    std::wstring label = std::move(args->label);
+    POINT pt = args->pt;
+    HWND hGdMenu = args->hGdMenu;
+    delete args;
+
+    if (hGdMenu && IsWindowVisible(hGdMenu)) {
+        PostMessageW(hGdMenu, WM_KEYDOWN, VK_ESCAPE, 0);
+        PostMessageW(hGdMenu, WM_KEYUP, VK_ESCAPE, 0);
+        Sleep(80);
+    }
+
+    SharedTrayIcon entry{};
+    if (FindBestTrayEntryForLabel(label, &entry)) {
+        HWND targetHwnd = (HWND)(uintptr_t)entry.hwnd;
+        if (IsWindow(targetHwnd) && entry.uCallbackMessage != 0) {
+            if (entry.pid) AllowSetForegroundWindow(entry.pid);
+            SetCursorPos(pt.x, pt.y);
+            BOOL ok1 = FALSE, ok2 = FALSE;
+            if (entry.uVersion >= NOTIFYICON_VERSION_4) {
+                WPARAM wp = MAKEWPARAM((WORD)pt.x, (WORD)pt.y);
+                PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_RBUTTONDOWN, (WORD)entry.uID));
+                ok1 = PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_RBUTTONUP, (WORD)entry.uID));
+                ok2 = PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_CONTEXTMENU, (WORD)entry.uID));
+            } else {
+                PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_RBUTTONDOWN);
+                ok1 = PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_RBUTTONUP);
+                ok2 = PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_CONTEXTMENU);
+            }
+            if (ok1 || ok2) return 0;
+            ShowFallbackBgAppMenu(label, pt, entry.pid, entry.exePath);
+            return 0;
+        }
+    }
+    ShowFallbackBgAppMenu(label, pt, 0, L"");
+    return 0;
+}
+
+// ============================================================================
+// MOUSE HOOK + ELEVATED-APP STUCK DOCK FIX (Glass Dock.exe)
+// ============================================================================
+static HANDLE g_mouseThread = nullptr;
+static DWORD g_mouseThreadId = 0;
+static HHOOK g_mouseHook = nullptr;
+static std::atomic<bool> g_swallowNextLUp{false};
+static std::atomic<bool> g_swallowNextRUp{false};
+
+static bool IsElevatedWindow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) return false;
+    HANDLE hp = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (hp) { CloseHandle(hp); return false; }
+    return GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+static bool IsDesktopOrShellWindow(HWND hwnd) {
+    if (!hwnd) return true;
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd, cls, 64);
+    return wcscmp(cls, L"Progman") == 0 ||
+           wcscmp(cls, L"WorkerW") == 0 ||
+           wcscmp(cls, L"Shell_TrayWnd") == 0 ||
+           wcscmp(cls, L"GlassDockRust") == 0 ||
+           wcscmp(cls, L"GlassDockBarre") == 0;
+}
+
+static std::atomic<int> g_dockSlideOffsetPx{0};
+static std::atomic<bool> g_modMovingDock{false};
+static bool IsAnyMusicSceneOpen(); // forward decl
+
+static bool IsCursorOverGlassDockPill(POINT pt) {
+    if (g_dockSlideOffsetPx.load(std::memory_order_relaxed) > 15) return false;
+    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
+    if (!hDock || !IsWindowVisible(hDock)) return false;
+
+    HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
+    if (hMenu && IsWindowVisible(hMenu)) {
+        RECT mr{};
+        if (GetWindowRect(hMenu, &mr) && PtInRect(&mr, pt)) return false;
+    }
+
+    RECT dr{};
+    if (!GetWindowRect(hDock, &dr)) return false;
+    int dockH = 98;
+    if (pt.y < dr.bottom - dockH || pt.y > dr.bottom) return false;
+    int w = dr.right - dr.left;
+    int margin = (int)(w * 0.06);
+    return pt.x >= dr.left + margin && pt.x <= dr.right - margin;
+}
+
+static LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION) {
+        auto* ms = (MSLLHOOKSTRUCT*)lParam;
+        Settings cfg = GetSettingsCopy();
+
+        if (wParam == WM_LBUTTONUP && g_swallowNextLUp.exchange(false)) return 1;
+        if (wParam == WM_RBUTTONUP && g_swallowNextRUp.exchange(false)) return 1;
+
+        if (wParam == WM_LBUTTONDOWN && cfg.toggleBgAppsOnSecondClick) {
+            HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
+            if (hMenu && IsWindowVisible(hMenu)) {
+                int cx = -1000, cy = -1000;
+                ULONGLONG bgTick = 0, chTick = 0;
+                {
+                    std::lock_guard<std::mutex> lk(g_uiMtx);
+                    cx = g_chevronScreenX;
+                    cy = g_chevronScreenY;
+                    bgTick = g_lastBgAppsDrawTick;
+                    chTick = g_lastChevronTick;
+                }
+                ULONGLONG now = GetTickCount64();
+                if ((now - bgTick) < 1500 && (now - chTick) < 5000 && cx > 0 &&
+                    std::abs(ms->pt.x - cx) <= 26 && std::abs(ms->pt.y - cy) <= 28) {
+                    g_swallowNextLUp.store(true);
+                    PostMessageW(hMenu, WM_KEYDOWN, VK_ESCAPE, 0);
+                    PostMessageW(hMenu, WM_KEYUP, VK_ESCAPE, 0);
+                    return 1;
+                }
+            }
+        }
+
+        if (wParam == WM_RBUTTONDOWN && cfg.nativeTrayContextMenu) {
+            HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
+            if (hMenu && IsWindowVisible(hMenu)) {
+                std::wstring hitLabel;
+                RECT mr{};
+                {
+                    std::lock_guard<std::mutex> lk(g_uiMtx);
+                    mr = g_bgAppsMenuRect;
+                    if ((GetTickCount64() - g_lastBgAppsDrawTick) < 1500 && PtInRect(&mr, ms->pt)) {
+                        int bestDist = 26;
+                        for (const auto& row : g_bgAppsRows) {
+                            int midY = (row.yTop + row.yBottom) / 2;
+                            int dist = std::abs(ms->pt.y - midY);
+                            if (dist < bestDist) {
+                                bestDist = dist;
+                                hitLabel = row.label;
+                            }
+                        }
+                    }
+                }
+                if (!hitLabel.empty()) {
+                    g_swallowNextRUp.store(true);
+                    auto* args = new RightClickDispatchArgs{ std::move(hitLabel), ms->pt, hMenu };
+                    HANDLE ht = CreateThread(nullptr, 0, DispatchTrayRightClickThread, args, 0, nullptr);
+                    if (ht) CloseHandle(ht);
+                    return 1;
+                }
+            }
+        }
+
+        if (wParam == WM_MOUSEWHEEL && cfg.scrollVolume && IsCursorOverGlassDockPill(ms->pt)) {
+            short delta = (short)HIWORD(ms->mouseData);
+            BYTE vk = delta > 0 ? VK_VOLUME_UP : VK_VOLUME_DOWN;
+            keybd_event(vk, 0, 0, 0);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            return 1;
+        }
+        if (wParam == WM_MBUTTONDOWN && cfg.middleClickMute && IsCursorOverGlassDockPill(ms->pt)) {
+            keybd_event(VK_VOLUME_MUTE, 0, 0, 0);
+            keybd_event(VK_VOLUME_MUTE, 0, KEYEVENTF_KEYUP, 0);
+            return 1;
+        }
+    }
+    return CallNextHookEx(g_mouseHook, nCode, wParam, lParam);
+}
+
+using FnSetWindowsHookExW = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
+static FnSetWindowsHookExW g_origSetWindowsHookExW = nullptr;
+static std::atomic<HOOKPROC> g_gdMouseHookProc{nullptr};
+
+static HHOOK WINAPI Hook_SetWindowsHookExW(int idHook, HOOKPROC lpfn, HINSTANCE hmod, DWORD dwThreadId) {
+    if (idHook == WH_MOUSE_LL && lpfn && lpfn != LowLevelMouseProc) {
+        g_gdMouseHookProc.store(lpfn);
+    }
+    return g_origSetWindowsHookExW(idHook, lpfn, hmod, dwThreadId);
+}
+
+static void ResolveExistingGdMouseProc() {
+    if (g_gdMouseHookProc.load() != nullptr) return;
+#ifdef _WIN64
+    const uint8_t* base = (const uint8_t*)GetModuleHandleW(nullptr);
+    if (!base) return;
+    const uint8_t* site = base + 0x0e247;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(site, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
+        (mbi.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_READONLY | PAGE_READWRITE))) {
+        if (site[0] == 0x48 && site[1] == 0x8D && site[2] == 0x15 &&
+            site[7] == 0xB9 && site[8] == 0x0E && site[9] == 0x00 && site[10] == 0x00 && site[11] == 0x00) {
+            int32_t disp = 0;
+            memcpy(&disp, site + 3, 4);
+            const uint8_t* fn = (site + 7) + disp;
+            MEMORY_BASIC_INFORMATION mbi2{};
+            if (VirtualQuery(fn, &mbi2, sizeof(mbi2)) && mbi2.State == MEM_COMMIT &&
+                fn[0] == 0x56 && fn[1] == 0x57 && fn[2] == 0x53) {
+                g_gdMouseHookProc.store((HOOKPROC)fn);
+            }
+        }
+    }
+#endif
+}
+
+static void CheckElevatedAppDockStuck() {
+    if (!GetSettingsCopy().fixElevatedAppStuck) return;
+
+    static POINT s_lastPt{ -9999, -9999 };
+    static bool s_sentLeaveOnce = false;
+
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return;
+
+    HWND hFg = GetForegroundWindow();
+    HWND hUnder = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+    bool fgElev = !IsDesktopOrShellWindow(hFg) && IsElevatedWindow(hFg);
+    bool underElev = !IsDesktopOrShellWindow(hUnder) && IsElevatedWindow(hUnder);
+
+    if (!fgElev && !underElev) {
+        s_lastPt = pt;
+        s_sentLeaveOnce = false;
+        return;
+    }
+
+    bool moved = (pt.x != s_lastPt.x || pt.y != s_lastPt.y);
+    if (!moved && s_sentLeaveOnce) return;
+    s_lastPt = pt;
+
+    HOOKPROC gdProc = g_gdMouseHookProc.load();
+    if (gdProc) {
+        MSLLHOOKSTRUCT synth{};
+        synth.pt = pt;
+        synth.time = GetTickCount();
+        gdProc(HC_ACTION, WM_MOUSEMOVE, (LPARAM)&synth);
+    }
+
+    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
+    if (hDock && IsWindowVisible(hDock)) {
+        RECT dr{};
+        if (GetWindowRect(hDock, &dr) && pt.y < dr.bottom - 110 && !s_sentLeaveOnce) {
+            s_sentLeaveOnce = true;
+            PostMessageW(hDock, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
+            PostMessageW(hDock, WM_MOUSELEAVE, 0, 0);
+        } else if (pt.y >= dr.bottom - 110) {
+            s_sentLeaveOnce = false;
+        }
+    }
+}
+
+using FnSetWindowPos = BOOL(WINAPI*)(HWND, HWND, int, int, int, int, UINT);
+static FnSetWindowPos g_origSetWindowPos = nullptr;
+
+static void RestoreDockPositionImmediately() {
+    g_dockSlideOffsetPx.store(0, std::memory_order_relaxed);
+    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
+    if (!hDock) return;
+    RECT dr{};
+    if (!GetWindowRect(hDock, &dr)) return;
+    HMONITOR hm = MonitorFromWindow(hDock, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi) };
+    if (!GetMonitorInfoW(hm, &mi)) return;
+    int dockH = dr.bottom - dr.top;
+    int normalTop = mi.rcMonitor.bottom - dockH;
+    if (dr.top != normalTop) {
+        g_modMovingDock.store(true, std::memory_order_relaxed);
+        (g_origSetWindowPos ? g_origSetWindowPos : SetWindowPos)(
+            hDock, nullptr, dr.left, normalTop, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        g_modMovingDock.store(false, std::memory_order_relaxed);
+    }
+}
+
+static void UpdateMusicSceneDockAutoHide() {
+    static float s_curOff = 0.0f;
+    static bool s_revealed = false;
+    static ULONGLONG s_leftZoneTick = 0;
+
+    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
+    if (!hDock || !IsWindowVisible(hDock)) {
+        s_curOff = 0.0f;
+        s_revealed = false;
+        g_dockSlideOffsetPx.store(0, std::memory_order_relaxed);
+        return;
+    }
+
+    RECT dr{};
+    if (!GetWindowRect(hDock, &dr)) return;
+    HMONITOR hm = MonitorFromWindow(hDock, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi) };
+    if (!GetMonitorInfoW(hm, &mi)) return;
+
+    int dockH = dr.bottom - dr.top;
+    int normalTop = mi.rcMonitor.bottom - dockH;
+    int screenBot = mi.rcMonitor.bottom;
+    if (dockH < 40 || dockH > 600) return;
+
+    Settings cfg = GetSettingsCopy();
+    bool sceneOpen = cfg.autoHideDockInMusicScene && IsAnyMusicSceneOpen();
+    HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
+    bool menuOpen = (hMenu && IsWindowVisible(hMenu));
+
+    bool shouldHide = sceneOpen && !menuOpen;
+    if (shouldHide) {
+        POINT pt{};
+        GetCursorPos(&pt);
+        ULONGLONG now = GetTickCount64();
+        if (!s_revealed) {
+            if (pt.y >= screenBot - 8 && pt.x >= mi.rcMonitor.left && pt.x <= mi.rcMonitor.right) {
+                s_revealed = true;
+                s_leftZoneTick = 0;
+            }
+        } else {
+            if (pt.y >= screenBot - 135 && pt.x >= mi.rcMonitor.left && pt.x <= mi.rcMonitor.right) {
+                s_leftZoneTick = 0;
+            } else {
+                if (s_leftZoneTick == 0) s_leftZoneTick = now;
+                else if (now - s_leftZoneTick >= 320) {
+                    s_revealed = false;
+                    s_leftZoneTick = 0;
+                }
+            }
+        }
+    } else {
+        s_revealed = false;
+        s_leftZoneTick = 0;
+    }
+
+    float targetOff = (shouldHide && !s_revealed) ? 130.0f : 0.0f;
+    s_curOff += (targetOff - s_curOff) * 0.28f;
+    if (std::fabs(targetOff - s_curOff) < 0.8f) s_curOff = targetOff;
+
+    int offInt = (int)std::lround(s_curOff);
+    g_dockSlideOffsetPx.store(offInt, std::memory_order_relaxed);
+
+    int desiredTop = normalTop + offInt;
+    if (dr.top != desiredTop) {
+        g_modMovingDock.store(true, std::memory_order_relaxed);
+        (g_origSetWindowPos ? g_origSetWindowPos : SetWindowPos)(
+            hDock, nullptr, dr.left, desiredTop, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        g_modMovingDock.store(false, std::memory_order_relaxed);
+    }
+}
+
+static DWORD WINAPI MouseHookThreadProc(LPVOID) {
+    g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, LowLevelMouseProc, nullptr, 0);
+    UINT_PTR timerId = SetTimer(nullptr, 0, 16, nullptr);
+    int elevTick = 0;
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_TIMER && msg.hwnd == nullptr) {
+            UpdateMusicSceneDockAutoHide();
+            if (++elevTick >= 3) {
+                elevTick = 0;
+                CheckElevatedAppDockStuck();
+            }
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (timerId) KillTimer(nullptr, timerId);
+    if (g_mouseHook) {
+        UnhookWindowsHookEx(g_mouseHook);
+        g_mouseHook = nullptr;
+    }
+    return 0;
+}
+
+static BOOL WINAPI Hook_SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags) {
+    if (!g_modMovingDock.load(std::memory_order_relaxed) && !(uFlags & SWP_NOMOVE)) {
+        int slideOff = g_dockSlideOffsetPx.load(std::memory_order_relaxed);
+        if (slideOff > 0 && hWnd == FindWindowW(L"GlassDockRust", L"Glass Dock")) {
+            Y += slideOff;
+        }
+    }
+    BOOL ok = g_origSetWindowPos(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
+    if (!ok && GetLastError() == ERROR_ACCESS_DENIED &&
+        hWndInsertAfter != HWND_TOP && hWndInsertAfter != HWND_BOTTOM &&
+        hWndInsertAfter != HWND_TOPMOST && hWndInsertAfter != HWND_NOTOPMOST &&
+        IsElevatedWindow(hWndInsertAfter)) {
+        return g_origSetWindowPos(hWnd, HWND_NOTOPMOST, X, Y, cx, cy, uFlags);
+    }
+    return ok;
+}
+
+// ============================================================================
+// MUSIC SCENE WINDOW DETECTION (STRICTLY SEPARATED FROM SETTINGS & LAUNCHPAD!)
+// ============================================================================
+struct SceneWinCtx {
+    DWORD pid;
+    bool hasBarre;
+    bool hasScene;
+    bool hasClip;
+};
+
+static BOOL CALLBACK EnumSceneWindowsProc(HWND hwnd, LPARAM lp) {
+    auto* c = (SceneWinCtx*)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+
+    wchar_t title[128]{};
+    GetWindowTextW(hwnd, title, 128);
+    if (wcscmp(title, L"Glass Dock barre") == 0) {
+        c->hasBarre = true;
+    } else if (wcscmp(title, L"Glass Dock scene") == 0) {
+        c->hasScene = true;
+    } else if (wcscmp(title, L"Glass Dock clip") == 0) {
+        c->hasClip = true;
+    } else {
+        wchar_t cls[128]{};
+        GetClassNameW(hwnd, cls, 128);
+        if (wcsstr(cls, L"Chrome_WidgetWin") != nullptr) {
+            RECT r{};
+            if (GetWindowRect(hwnd, &r) && (r.right - r.left) > 400 && (r.bottom - r.top) > 300) {
+                c->hasClip = true;
+            }
+        }
+    }
+    return TRUE;
+}
+
+static bool IsGlassDockSceneChildVisible(DWORD myPid) {
+    HWND pm = FindWindowW(L"Progman", nullptr);
+    if (pm) {
+        HWND sc = FindWindowExW(pm, nullptr, nullptr, L"Glass Dock scene");
+        if (sc && IsWindowVisible(sc)) {
+            DWORD p = 0; GetWindowThreadProcessId(sc, &p);
+            if (p == myPid) return true;
+        }
+    }
+    HWND w = nullptr;
+    while ((w = FindWindowExW(nullptr, w, L"WorkerW", nullptr)) != nullptr) {
+        HWND sc = FindWindowExW(w, nullptr, nullptr, L"Glass Dock scene");
+        if (sc && IsWindowVisible(sc)) {
+            DWORD p = 0; GetWindowThreadProcessId(sc, &p);
+            if (p == myPid) return true;
+        }
+    }
+    return false;
+}
+
+static void RefreshSceneWindowCache(bool* outAnyScene, bool* outNoVideo) {
+    static std::atomic<ULONGLONG> s_lastTick{0};
+    static std::atomic<bool> s_any{false};
+    static std::atomic<bool> s_noVid{false};
+    ULONGLONG now = GetTickCount64();
+    if (now - s_lastTick.load(std::memory_order_relaxed) >= 80) {
+        DWORD myPid = GetCurrentProcessId();
+        SceneWinCtx ctx{ myPid, false, false, false };
+        EnumWindows(EnumSceneWindowsProc, (LPARAM)&ctx);
+        if (!ctx.hasScene && !ctx.hasBarre) {
+            ctx.hasScene = IsGlassDockSceneChildVisible(myPid);
+        }
+        bool any = (ctx.hasBarre || ctx.hasScene);
+        s_any.store(any, std::memory_order_relaxed);
+        s_noVid.store(any && !ctx.hasClip, std::memory_order_relaxed);
+        s_lastTick.store(now, std::memory_order_relaxed);
+    }
+    if (outAnyScene) *outAnyScene = s_any.load(std::memory_order_relaxed);
+    if (outNoVideo) *outNoVideo = s_noVid.load(std::memory_order_relaxed);
+}
+
+static bool IsAnyMusicSceneOpen() {
+    bool any = false;
+    RefreshSceneWindowCache(&any, nullptr);
+    return any;
+}
+
+static bool IsMusicSceneOpenWithoutVideo() {
+    bool noVid = false;
+    RefreshSceneWindowCache(nullptr, &noVid);
+    return noVid;
+}
+
+static bool IsTrueFullscreenRenderTarget(ID2D1RenderTarget* rt) {
+    if (!rt) return false;
+    D2D1_SIZE_U pix = rt->GetPixelSize();
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    if (sw < 800 || sh < 600) return false;
+    return pix.width >= (UINT32)(sw * 0.94f) && pix.height >= (UINT32)(sh * 0.94f);
+}
+
+static bool IsClockOverlayRenderTarget(ID2D1RenderTarget* rt) {
+    if (!rt) return false;
+    D2D1_SIZE_F sz = rt->GetSize();
+    // Glass Dock creates a dedicated ~900x400 overlay RT specifically for the Music Scene Date + Clock
+    return sz.width >= 600.0f && sz.width <= 1400.0f && sz.height >= 260.0f && sz.height <= 640.0f;
+}
+
+// ============================================================================
+// DIRECT2D 1.1 & DIRECTWRITE STATE + COVER ART CACHE
+// ============================================================================
+struct LayoutMeta {
+    std::wstring text;
+    IDWriteTextFormat* format = nullptr;
+    float fontSize = 14.0f;
+};
+
+struct BufferedGlyph {
+    float x, y;
+    float charW;
+    std::wstring text;
+    IDWriteTextFormat* format;
+    float fontSize;
+    D2D1_COLOR_F color;
+    D2D1_DRAW_TEXT_OPTIONS opts;
+    bool isOutline;
+    uint32_t seq;
+};
+
+struct RectCandidate { D2D1_RECT_F rect; };
+struct PopupTextItem { std::wstring text; float yTop; float yBottom; };
+
+struct BitmapPalette {
+    D2D1_COLOR_F deep;
+    D2D1_COLOR_F mid;
+    D2D1_COLOR_F accent;
+};
+
+struct GlobalCoverCache {
+    std::vector<uint8_t> bgra;
+    uint32_t w = 0, h = 0;
+    BitmapPalette pal{
+        D2D1::ColorF(0.08f, 0.08f, 0.18f, 1.0f),
+        D2D1::ColorF(0.24f, 0.19f, 0.48f, 1.0f),
+        D2D1::ColorF(0.55f, 0.44f, 0.92f, 1.0f)
+    };
+    uint64_t version = 0;
+    bool fromSmtc = false;
+};
+
+struct FrameState {
+    bool hasLangCode = false;
+    float langX = 0.0f, langY = 0.0f, langH = 16.0f;
+    D2D1_COLOR_F langColor = D2D1::ColorF(1, 1, 1, 0.94f);
+    std::vector<RectCandidate> squareTiles;
+
+    bool isBgAppsPopup = false;
+    std::vector<PopupTextItem> popupItems;
+
+    std::vector<BufferedGlyph> arabicGlyphs;
+    uint32_t glyphSeq = 0;
+
+    bool sceneRevampDrawnThisFrame = false;
+    bool capturedSceneClock = false;
+    float clockDateBottomY = 0.0f;
+    std::wstring sceneClockText;
+    D2D1_COLOR_F sceneClockColor = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f);
+    float sceneClockColorLuma = -1.0f;
+    ID2D1Bitmap* localCoverBmp = nullptr;
+    uint64_t localCoverVer = 0;
+    BitmapPalette localPal{
+        D2D1::ColorF(0.08f, 0.08f, 0.18f, 1.0f),
+        D2D1::ColorF(0.24f, 0.19f, 0.48f, 1.0f),
+        D2D1::ColorF(0.55f, 0.44f, 0.92f, 1.0f)
+    };
+};
+
+static std::mutex g_gfxMtx;
+static IDWriteFactory* g_dwriteFactory = nullptr;
+static GlobalCoverCache g_latestCover;
+static std::unordered_map<IDWriteTextLayout*, LayoutMeta> g_layouts;
+static std::unordered_map<ID2D1Bitmap*, BitmapPalette> g_bmpPalettes;
+static std::unordered_map<ID2D1RenderTarget*, FrameState> g_frames;
+
+static void ReleaseGlyphList(std::vector<BufferedGlyph>& vec) {
+    for (auto& g : vec) {
+        if (g.format) { g.format->Release(); g.format = nullptr; }
+    }
+    vec.clear();
+}
+
+static void ClearLayoutsLocked() {
+    for (auto& kv : g_layouts) {
+        if (kv.second.format) kv.second.format->Release();
+    }
+    g_layouts.clear();
+}
+
+using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+using FnD2D1CreateFactory = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
+
+using FnCreateTextFormat = HRESULT(STDMETHODCALLTYPE*)(IDWriteFactory*, const WCHAR*, IDWriteFontCollection*,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE, DWRITE_FONT_STRETCH, FLOAT, const WCHAR*, IDWriteTextFormat**);
+using FnCreateTextLayout = HRESULT(STDMETHODCALLTYPE*)(IDWriteFactory*, const WCHAR*, UINT32, IDWriteTextFormat*,
+    FLOAT, FLOAT, IDWriteTextLayout**);
+
+using FnCreateDxgiSurfaceRT = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, IDXGISurface*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1RenderTarget**);
+using FnCreateDevice = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory1*, IDXGIDevice*, ID2D1Device**);
+using FnCreateDeviceContext = HRESULT(STDMETHODCALLTYPE*)(ID2D1Device*, D2D1_DEVICE_CONTEXT_OPTIONS, ID2D1DeviceContext**);
+
+using FnCreateBitmapRT = HRESULT(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_SIZE_U, const void*, UINT32, const D2D1_BITMAP_PROPERTIES*, ID2D1Bitmap**);
+using FnCreateBitmapFromWicRT = HRESULT(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, IWICBitmapSource*, const D2D1_BITMAP_PROPERTIES*, ID2D1Bitmap**);
+using FnCreateBitmapDC = HRESULT(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, D2D1_SIZE_U, const void*, UINT32, const D2D1_BITMAP_PROPERTIES1*, ID2D1Bitmap1**);
+using FnCreateBitmapFromWicDC = HRESULT(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, IWICBitmapSource*, const D2D1_BITMAP_PROPERTIES1*, ID2D1Bitmap1**);
+using FnClear = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const D2D1_COLOR_F*);
+using FnBeginDraw = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*);
+using FnFillRoundedRect = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const D2D1_ROUNDED_RECT*, ID2D1Brush*);
+using FnDrawBitmapRT = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, ID2D1Bitmap*, const D2D1_RECT_F*, FLOAT, D2D1_BITMAP_INTERPOLATION_MODE, const D2D1_RECT_F*);
+using FnDrawImageDC = void(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, ID2D1Image*, const D2D1_POINT_2F*, const D2D1_RECT_F*, D2D1_INTERPOLATION_MODE, D2D1_COMPOSITE_MODE);
+using FnDrawBitmapDC = void(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, ID2D1Bitmap*, const D2D1_RECT_F*, FLOAT, D2D1_INTERPOLATION_MODE, const D2D1_RECT_F*, const D2D1_MATRIX_4X4_F*);
+using FnDrawText = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const WCHAR*, UINT32, IDWriteTextFormat*, const D2D1_RECT_F*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS, DWRITE_MEASURING_MODE);
+using FnDrawTextLayout = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_POINT_2F, IDWriteTextLayout*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS);
+using FnEndDraw = HRESULT(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_TAG*, D2D1_TAG*);
+
+static FnDWriteCreateFactory g_origDWriteCreateFactory = nullptr;
+static FnD2D1CreateFactory g_origD2D1CreateFactory = nullptr;
+static FnCreateTextFormat g_origCreateTextFormat = nullptr;
+static FnCreateTextLayout g_origCreateTextLayout = nullptr;
+static FnCreateDxgiSurfaceRT g_origCreateDxgiRT = nullptr;
+static FnCreateDevice g_origCreateDevice = nullptr;
+static FnCreateDeviceContext g_origCreateDeviceContext = nullptr;
+static FnCreateBitmapRT g_origCreateBitmapRT = nullptr;
+static FnCreateBitmapFromWicRT g_origCreateBitmapFromWicRT = nullptr;
+static FnCreateBitmapDC g_origCreateBitmapDC = nullptr;
+static FnCreateBitmapFromWicDC g_origCreateBitmapFromWicDC = nullptr;
+static FnClear g_origClear = nullptr;
+static FnBeginDraw g_origBeginDraw = nullptr;
+static FnFillRoundedRect g_origFillRoundedRect = nullptr;
+static FnDrawBitmapRT g_origDrawBitmapRT = nullptr;
+static FnDrawImageDC g_origDrawImageDC = nullptr;
+static FnDrawBitmapDC g_origDrawBitmapDC = nullptr;
+static FnDrawText g_origDrawText = nullptr;
+static FnDrawTextLayout g_origDrawTextLayout = nullptr;
+static FnEndDraw g_origEndDraw = nullptr;
+
+static std::atomic<bool> g_dwVtableHooked{false};
+static std::atomic<bool> g_d2dFactoryHooked{false};
+static std::atomic<bool> g_d2dDeviceHooked{false};
+static std::atomic<bool> g_d2dRtHooked{false};
+static std::atomic<bool> g_d2dDcExtraHooked{false};
+
+static D2D1_COLOR_F ExtractBrushColor(ID2D1Brush* brush) {
+    D2D1_COLOR_F col = D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+    if (!brush) return col;
+    ID2D1SolidColorBrush* solid = nullptr;
+    if (SUCCEEDED(brush->QueryInterface(__uuidof(ID2D1SolidColorBrush), (void**)&solid)) && solid) {
+        col = solid->GetColor();
+        col.a *= brush->GetOpacity();
+        solid->Release();
+    }
+    return col;
+}
+
+static bool IsOpaqueCoverArt(const uint8_t* data, uint32_t w, uint32_t h, uint32_t pitch) {
+    if (!data || w < 100 || h < 100 || w > 1200 || h > 1200 || pitch < w * 4) return false;
+    if (std::abs((int)w - (int)h) > 24) return false;
+    int opaqueCorners = 0;
+    uint32_t pts[4][2] = { {4, 4}, {w - 5, 4}, {4, h - 5}, {w - 5, h - 5} };
+    for (auto& pt : pts) {
+        uint8_t a = data[(size_t)pt[1] * pitch + pt[0] * 4 + 3];
+        if (a >= 245) opaqueCorners++;
+    }
+    return opaqueCorners >= 3;
+}
+
+static BitmapPalette SampleBgRaPalette(const uint8_t* data, uint32_t w, uint32_t h, uint32_t pitch) {
+    BitmapPalette pal{
+        D2D1::ColorF(0.08f, 0.08f, 0.18f, 1.0f),
+        D2D1::ColorF(0.24f, 0.19f, 0.48f, 1.0f),
+        D2D1::ColorF(0.55f, 0.44f, 0.92f, 1.0f)
+    };
+    if (!data || w < 16 || h < 16 || pitch < w * 4) return pal;
+
+    double sumR = 0, sumG = 0, sumB = 0, sumW = 0;
+    double bestSat = -1.0, accR = 0.55, accG = 0.44, accB = 0.92;
+    uint32_t stepX = std::max(1u, w / 24u);
+    uint32_t stepY = std::max(1u, h / 24u);
+
+    for (uint32_t y = 0; y < h; y += stepY) {
+        const uint8_t* row = data + (size_t)y * pitch;
+        for (uint32_t x = 0; x < w; x += stepX) {
+            double b = row[x * 4 + 0] / 255.0;
+            double g = row[x * 4 + 1] / 255.0;
+            double r = row[x * 4 + 2] / 255.0;
+            double a = row[x * 4 + 3] / 255.0;
+            if (a < 0.5) continue;
+            double mx = std::max(r, std::max(g, b));
+            double mn = std::min(r, std::min(g, b));
+            double sat = mx > 0.02 ? (mx - mn) / mx : 0.0;
+            double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < 0.05) continue;
+
+            double wt = 0.35 + sat * 3.5 + (lum > 0.15 && lum < 0.85 ? 0.7 : 0.1);
+            sumR += r * wt; sumG += g * wt; sumB += b * wt; sumW += wt;
+
+            double score = sat * 2.4 + (lum > 0.22 && lum < 0.82 ? 0.5 : 0.0);
+            if (score > bestSat) { bestSat = score; accR = r; accG = g; accB = b; }
+        }
+    }
+
+    if (sumW > 0.01) {
+        float mr = std::clamp((float)(sumR / sumW), 0.08f, 0.86f);
+        float mg = std::clamp((float)(sumG / sumW), 0.08f, 0.86f);
+        float mb = std::clamp((float)(sumB / sumW), 0.08f, 0.86f);
+        pal.deep = D2D1::ColorF(std::clamp(mr * 0.28f, 0.04f, 0.26f), std::clamp(mg * 0.28f, 0.04f, 0.26f), std::clamp(mb * 0.32f, 0.05f, 0.30f), 1.0f);
+        pal.mid  = D2D1::ColorF(std::clamp(mr * 0.65f, 0.12f, 0.62f), std::clamp(mg * 0.65f, 0.12f, 0.62f), std::clamp(mb * 0.68f, 0.14f, 0.65f), 1.0f);
+        pal.accent = D2D1::ColorF(std::clamp((float)accR, 0.22f, 0.96f), std::clamp((float)accG, 0.22f, 0.96f), std::clamp((float)accB, 0.22f, 0.96f), 1.0f);
+    }
+    return pal;
+}
+
+static void SetLatestCoverFromSmtcPixels(const uint8_t* bgra, uint32_t w, uint32_t h) {
+    if (!bgra || w < 32 || h < 32) return;
+    BitmapPalette pal = SampleBgRaPalette(bgra, w, h, w * 4);
+    std::lock_guard<std::mutex> lk(g_gfxMtx);
+    g_latestCover.bgra.assign(bgra, bgra + (size_t)w * h * 4);
+    g_latestCover.w = w;
+    g_latestCover.h = h;
+    g_latestCover.pal = pal;
+    g_latestCover.fromSmtc = true;
+    g_latestCover.version++;
+}
+
+static void RecordBitmapPixels(ID2D1Bitmap* bmp, const void* srcData, D2D1_SIZE_U size, UINT32 pitch) {
+    if (!bmp || !srcData || size.width < 32 || size.height < 32) return;
+    if (std::abs((int)size.width - (int)size.height) > 24) return;
+    const uint8_t* bytes = (const uint8_t*)srcData;
+    BitmapPalette pal = SampleBgRaPalette(bytes, size.width, size.height, pitch);
+
+    bool isCover = IsOpaqueCoverArt(bytes, size.width, size.height, pitch);
+    std::lock_guard<std::mutex> lk(g_gfxMtx);
+    if (g_bmpPalettes.size() > 256) g_bmpPalettes.clear();
+    g_bmpPalettes[bmp] = pal;
+
+    if (isCover && !g_latestCover.fromSmtc) {
+        uint32_t dstPitch = size.width * 4;
+        g_latestCover.bgra.resize((size_t)dstPitch * size.height);
+        for (uint32_t y = 0; y < size.height; y++) {
+            memcpy(g_latestCover.bgra.data() + (size_t)y * dstPitch, bytes + (size_t)y * pitch, dstPitch);
+        }
+        g_latestCover.w = size.width;
+        g_latestCover.h = size.height;
+        g_latestCover.pal = pal;
+        g_latestCover.version++;
+    }
+}
+
+static void RecordWicBitmapPixels(ID2D1Bitmap* bmp, IWICBitmapSource* wic) {
+    if (!bmp || !wic) return;
+    UINT w = 0, h = 0;
+    if (FAILED(wic->GetSize(&w, &h)) || w < 32 || h < 32 || w > 1200 || h > 1200) return;
+    if (std::abs((int)w - (int)h) > 24) return;
+    WICPixelFormatGUID pf{};
+    if (FAILED(wic->GetPixelFormat(&pf))) return;
+    if (pf != GUID_WICPixelFormat32bppPBGRA && pf != GUID_WICPixelFormat32bppBGRA) return;
+    UINT stride = w * 4;
+    std::vector<uint8_t> buf((size_t)stride * h);
+    if (SUCCEEDED(wic->CopyPixels(nullptr, stride, (UINT)buf.size(), buf.data()))) {
+        RecordBitmapPixels(bmp, buf.data(), D2D1::SizeU(w, h), stride);
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateBitmapRT(
+    ID2D1RenderTarget* rt, D2D1_SIZE_U size, const void* srcData, UINT32 pitch,
+    const D2D1_BITMAP_PROPERTIES* props, ID2D1Bitmap** bitmap)
+{
+    HRESULT hr = g_origCreateBitmapRT(rt, size, srcData, pitch, props, bitmap);
+    if (SUCCEEDED(hr) && bitmap && *bitmap) RecordBitmapPixels(*bitmap, srcData, size, pitch);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateBitmapFromWicRT(
+    ID2D1RenderTarget* rt, IWICBitmapSource* wic, const D2D1_BITMAP_PROPERTIES* props, ID2D1Bitmap** bitmap)
+{
+    HRESULT hr = g_origCreateBitmapFromWicRT(rt, wic, props, bitmap);
+    if (SUCCEEDED(hr) && bitmap && *bitmap) RecordWicBitmapPixels(*bitmap, wic);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateBitmapDC(
+    ID2D1DeviceContext* dc, D2D1_SIZE_U size, const void* srcData, UINT32 pitch,
+    const D2D1_BITMAP_PROPERTIES1* props, ID2D1Bitmap1** bitmap)
+{
+    HRESULT hr = g_origCreateBitmapDC(dc, size, srcData, pitch, props, bitmap);
+    if (SUCCEEDED(hr) && bitmap && *bitmap) RecordBitmapPixels(*bitmap, srcData, size, pitch);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateBitmapFromWicDC(
+    ID2D1DeviceContext* dc, IWICBitmapSource* wic, const D2D1_BITMAP_PROPERTIES1* props, ID2D1Bitmap1** bitmap)
+{
+    HRESULT hr = g_origCreateBitmapFromWicDC(dc, wic, props, bitmap);
+    if (SUCCEEDED(hr) && bitmap && *bitmap) RecordWicBitmapPixels(*bitmap, wic);
+    return hr;
+}
+
+static ID2D1Bitmap* EnsureLocalCoverBitmap(ID2D1RenderTarget* rt, BitmapPalette* outPal) {
+    std::vector<uint8_t> pixelsCopy;
+    uint32_t w = 0, h = 0;
+    uint64_t ver = 0;
+    BitmapPalette pal{};
+
+    {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto& fs = g_frames[rt];
+        if (g_latestCover.version > 0 && fs.localCoverVer == g_latestCover.version && fs.localCoverBmp) {
+            ID2D1Bitmap* existing = fs.localCoverBmp;
+            existing->AddRef();
+            if (outPal) *outPal = fs.localPal;
+            return existing;
+        }
+        if (g_latestCover.version > 0 && !g_latestCover.bgra.empty()) {
+            pixelsCopy = g_latestCover.bgra;
+            w = g_latestCover.w;
+            h = g_latestCover.h;
+            ver = g_latestCover.version;
+            pal = g_latestCover.pal;
+        } else if (outPal) {
+            *outPal = g_latestCover.pal;
+        }
+    }
+
+    if (pixelsCopy.empty() || w == 0 || h == 0) return nullptr;
+
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ID2D1Bitmap* fresh = nullptr;
+    if (SUCCEEDED(g_origCreateBitmapRT(rt, D2D1::SizeU(w, h), pixelsCopy.data(), w * 4, &bp, &fresh)) && fresh) {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto& fs = g_frames[rt];
+        if (fs.localCoverBmp) fs.localCoverBmp->Release();
+        fs.localCoverBmp = fresh;
+        fs.localCoverBmp->AddRef();
+        fs.localCoverVer = ver;
+        fs.localPal = pal;
+        if (outPal) *outPal = pal;
+        return fresh;
+    }
+    return nullptr;
+}
+
+// ============================================================================
+// SINGLE-PASS APPLE MUSIC SPLIT-SCREEN BACKDROP + LEFT ARTWORK + RIGHT KINETIC LYRICS
+// ============================================================================
+static void DrawSplitScreenBackdropAndArtwork(ID2D1RenderTarget* rt, const Settings& cfg) {
+    if (!rt) return;
+
+    BitmapPalette pal{};
+    ID2D1Bitmap* coverBmp = EnsureLocalCoverBitmap(rt, &pal);
+
+    ID2D1Factory* rtFactory = nullptr;
+    rt->GetFactory(&rtFactory);
+    if (!rtFactory) { if (coverBmp) coverBmp->Release(); return; }
+
+    D2D1_SIZE_F sz = rt->GetSize();
+    D2D1_MATRIX_3X2_F savedXform;
+    rt->GetTransform(&savedXform);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    // 1. SINGLE-PASS FULL REPLACEMENT: Clear() completely wipes Glass Dock's zoomed-in face buffer (ZERO stacked layers!)
+    D2D1_COLOR_F clearCol = D2D1::ColorF(pal.deep.r * 0.45f, pal.deep.g * 0.45f, pal.deep.b * 0.55f, 1.0f);
+    g_origClear(rt, &clearCol);
+
+    // Rich full-bleed cover-extracted linear gradient
+    ID2D1GradientStopCollection* bgStops = nullptr;
+    D2D1_GRADIENT_STOP bgs[3] = {
+        { 0.00f, D2D1::ColorF(pal.deep.r * 1.15f, pal.deep.g * 1.15f, pal.deep.b * 1.28f, 1.0f) },
+        { 0.52f, D2D1::ColorF(pal.deep.r * 0.72f, pal.deep.g * 0.72f, pal.deep.b * 0.82f, 1.0f) },
+        { 1.00f, D2D1::ColorF(pal.deep.r * 0.38f, pal.deep.g * 0.38f, pal.deep.b * 0.46f, 1.0f) }
+    };
+    if (SUCCEEDED(rt->CreateGradientStopCollection(bgs, 3, &bgStops)) && bgStops) {
+        ID2D1LinearGradientBrush* lin = nullptr;
+        if (SUCCEEDED(rt->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(sz.width, sz.height)),
+            bgStops, &lin)) && lin) {
+            rt->FillRectangle(D2D1::RectF(0, 0, sz.width, sz.height), lin);
+            lin->Release();
+        }
+        bgStops->Release();
+    }
+
+    // Two gentle ambient color blooms (left behind cover + right behind lyrics)
+    auto drawBloom = [&](float bx, float by, float rx, float ry, D2D1_COLOR_F col) {
+        ID2D1GradientStopCollection* st = nullptr;
+        D2D1_GRADIENT_STOP gs[2] = { {0.0f, col}, {1.0f, D2D1::ColorF(col.r, col.g, col.b, 0.0f)} };
+        if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &st)) && st) {
+            ID2D1RadialGradientBrush* rb = nullptr;
+            if (SUCCEEDED(rt->CreateRadialGradientBrush(
+                D2D1::RadialGradientBrushProperties(D2D1::Point2F(bx, by), D2D1::Point2F(0, 0), rx, ry),
+                st, &rb)) && rb) {
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, by), rx, ry), rb);
+                rb->Release();
+            }
+            st->Release();
+        }
+    };
+    drawBloom(sz.width * 0.32f, sz.height * 0.48f, sz.width * 0.30f, sz.height * 0.46f,
+        D2D1::ColorF(pal.mid.r, pal.mid.g, pal.mid.b, 0.42f));
+    drawBloom(sz.width * 0.72f, sz.height * 0.46f, sz.width * 0.32f, sz.height * 0.48f,
+        D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.20f));
+
+    // Subtle breathing cover-accent border frame
+    float pulse = 0.5f + 0.5f * std::sin((float)(GetTickCount64() % 6000) * (6.283185f / 6000.0f));
+    ID2D1SolidColorBrush* edgeBrush = nullptr;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(
+        D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.22f + pulse * 0.14f), &edgeBrush)) && edgeBrush) {
+        rt->DrawRectangle(D2D1::RectF(3.0f, 3.0f, sz.width - 3.0f, sz.height - 3.0f), edgeBrush, 6.0f);
+        edgeBrush->Release();
+    }
+
+    // 2. LEFT-OF-CENTER SCULPTED ROUNDED-SQUARE ALBUM ARTWORK (cleanly right of Now Playing sidebar, generous space below clock!)
+    float coverSz = std::clamp(sz.height * 0.345f, 240.0f, 370.0f);
+    float covX = sz.width * 0.224f;
+    float covY = sz.height * 0.305f;
+    float covCx = covX + coverSz * 0.5f;
+    float covCy = covY + coverSz * 0.5f;
+    float rad = 28.0f;
+
+    // Smooth radial halo behind the rounded square
+    drawBloom(covCx, covCy + 10.0f, coverSz * 0.85f, coverSz * 0.85f,
+        D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.34f));
+
+    // Soft elevation drop shadow
+    ID2D1SolidColorBrush* shBrush = nullptr;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.34f), &shBrush)) && shBrush) {
+        D2D1_ROUNDED_RECT sr = D2D1::RoundedRect(
+            D2D1::RectF(covX + 6.0f, covY + 16.0f, covX + coverSz - 6.0f, covY + coverSz + 18.0f), rad, rad);
+        g_origFillRoundedRect(rt, &sr, shBrush);
+        shBrush->Release();
+    }
+
+    D2D1_ROUNDED_RECT coverRR = D2D1::RoundedRect(D2D1::RectF(covX, covY, covX + coverSz, covY + coverSz), rad, rad);
+    if (coverBmp) {
+        ID2D1RoundedRectangleGeometry* clipGeo = nullptr;
+        if (SUCCEEDED(rtFactory->CreateRoundedRectangleGeometry(coverRR, &clipGeo)) && clipGeo) {
+            ID2D1Layer* layer = nullptr;
+            if (SUCCEEDED(rt->CreateLayer(&layer)) && layer) {
+                rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clipGeo), layer);
+                D2D1_RECT_F dst = D2D1::RectF(covX, covY, covX + coverSz, covY + coverSz);
+                g_origDrawBitmapRT(rt, coverBmp, &dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+                rt->PopLayer();
+                layer->Release();
+            }
+            clipGeo->Release();
+        }
+    } else {
+        ID2D1SolidColorBrush* phBrush = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(pal.mid.r, pal.mid.g, pal.mid.b, 0.55f), &phBrush)) && phBrush) {
+            g_origFillRoundedRect(rt, &coverRR, phBrush);
+            phBrush->Release();
+        }
+    }
+
+    // Crisp subtle glass rim
+    ID2D1SolidColorBrush* rimBrush = nullptr;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.24f), &rimBrush)) && rimBrush) {
+        rt->DrawRoundedRectangle(coverRR, rimBrush, 1.4f);
+        rimBrush->Release();
+    }
+
+    // Track Title & Artist cleanly centered under the rounded square!
+    std::wstring title, artist;
+    {
+        std::lock_guard<std::mutex> lk(g_lyrMtx);
+        title = g_lyr.title;
+        artist = g_lyr.artist;
+    }
+    if (g_dwriteFactory && !title.empty()) {
+        float boxW = coverSz + 40.0f;
+        float boxX = covCx - boxW * 0.5f;
+        IDWriteTextFormat* tfTitle = nullptr;
+        if (SUCCEEDED(g_origCreateTextFormat(g_dwriteFactory, cfg.lyricsFont.c_str(), nullptr,
+            DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            28.0f, L"", &tfTitle)) && tfTitle) {
+            IDWriteTextLayout* layT = nullptr;
+            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, title.c_str(), (UINT32)title.size(), tfTitle, boxW, 52.0f, &layT)) && layT) {
+                if (ContainsArabic(title)) layT->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                layT->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                layT->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                ID2D1SolidColorBrush* wh = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.96f), &wh)) && wh) {
+                    g_origDrawTextLayout(rt, D2D1::Point2F(boxX, covY + coverSz + 18.0f), layT, wh, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                    wh->Release();
+                }
+                layT->Release();
+            }
+            tfTitle->Release();
+        }
+        if (!artist.empty()) {
+            IDWriteTextFormat* tfArt = nullptr;
+            if (SUCCEEDED(g_origCreateTextFormat(g_dwriteFactory, L"Segoe UI", nullptr,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                18.0f, L"", &tfArt)) && tfArt) {
+                IDWriteTextLayout* layA = nullptr;
+                if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, artist.c_str(), (UINT32)artist.size(), tfArt, boxW, 34.0f, &layA)) && layA) {
+                    if (ContainsArabic(artist)) layA->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                    layA->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    layA->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    ID2D1SolidColorBrush* sub = nullptr;
+                    if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.86f, 0.88f, 0.96f, 0.72f), &sub)) && sub) {
+                        g_origDrawTextLayout(rt, D2D1::Point2F(boxX, covY + coverSz + 58.0f), layA, sub, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        sub->Release();
+                    }
+                    layA->Release();
+                }
+                tfArt->Release();
+            }
+        }
+    }
+
+    rt->SetTransform(savedXform);
+    rtFactory->Release();
+    if (coverBmp) coverBmp->Release();
+}
+
+static void DrawKineticRightColumnLyrics(ID2D1RenderTarget* rt, const Settings& cfg) {
+    if (!rt || !g_dwriteFactory) return;
+
+    LiveLyricsState st;
+    BitmapPalette pal{};
+    {
+        std::lock_guard<std::mutex> lk(g_lyrMtx);
+        st = g_lyr;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        pal = g_latestCover.pal;
+    }
+
+    D2D1_SIZE_F sz = rt->GetSize();
+    float colLeft = sz.width * 0.468f;
+    float colRight = sz.width * 0.945f;
+    float colW = colRight - colLeft;
+    float colTop = sz.height * 0.22f;
+    float colBottom = sz.height * 0.81f;
+    float centerY = (colTop + colBottom) * 0.50f;
+
+    D2D1_MATRIX_3X2_F savedXform;
+    rt->GetTransform(&savedXform);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    // Clip cleanly to the right-hand lyrics viewport
+    rt->PushAxisAlignedClip(D2D1::RectF(colLeft - 24.0f, colTop, colRight + 24.0f, colBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+    if (st.lines.empty()) {
+        std::wstring msg = st.loading ? L"Finding synced lyrics..." : (st.title.empty() ? L"" : L"\u266A  No synced lyrics available");
+        if (!msg.empty()) {
+            IDWriteTextFormat* tf = nullptr;
+            if (SUCCEEDED(g_origCreateTextFormat(g_dwriteFactory, cfg.lyricsFont.c_str(), nullptr,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                28.0f, L"", &tf)) && tf) {
+                IDWriteTextLayout* lay = nullptr;
+                if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, msg.c_str(), (UINT32)msg.size(), tf, colW, 60.0f, &lay)) && lay) {
+                    lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    ID2D1SolidColorBrush* br = nullptr;
+                    if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.88f, 0.90f, 0.98f, 0.45f), &br)) && br) {
+                        g_origDrawTextLayout(rt, D2D1::Point2F(colLeft, centerY - 22.0f), lay, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        br->Release();
+                    }
+                    lay->Release();
+                }
+                tf->Release();
+            }
+        }
+        rt->PopAxisAlignedClip();
+        rt->SetTransform(savedXform);
+        return;
+    }
+
+    // Find active line index from live interpolated SMTC timestamp!
+    int64_t posMs = ComputeInterpolatedPositionMs(st, cfg.lyricsOffsetMs);
+    int activeIdx = 0;
+    if (st.isSynced) {
+        activeIdx = -1;
+        for (int i = 0; i < (int)st.lines.size(); i++) {
+            if (posMs >= st.lines[i].timeMs) activeIdx = i;
+            else break;
+        }
+        if (activeIdx < 0) activeIdx = 0;
+    } else if (st.durationMs > 1000) {
+        float frac = std::clamp((float)posMs / (float)st.durationMs, 0.0f, 0.999f);
+        activeIdx = (int)(frac * (float)st.lines.size());
+    }
+
+    // Smooth 60fps spring-damped animation update
+    ULONGLONG now = GetTickCount64();
+    float dt = (g_lyrAnim.lastFrameTick > 0) ? std::clamp((float)(now - g_lyrAnim.lastFrameTick) / 1000.0f, 0.004f, 0.08f) : 0.016f;
+    g_lyrAnim.lastFrameTick = now;
+
+    if (g_lyrAnim.trackKey != st.trackKey || g_lyrAnim.lineScale.size() != st.lines.size()) {
+        g_lyrAnim.trackKey = st.trackKey;
+        g_lyrAnim.smoothLineIdx = (float)activeIdx;
+        g_lyrAnim.lineScale.assign(st.lines.size(), 0.86f);
+        g_lyrAnim.lineAlpha.assign(st.lines.size(), 0.30f);
+        if (activeIdx >= 0 && activeIdx < (int)st.lines.size()) {
+            g_lyrAnim.lineScale[activeIdx] = 1.0f;
+            g_lyrAnim.lineAlpha[activeIdx] = 1.0f;
+        }
+    }
+
+    float scrollEase = 1.0f - std::exp(-7.5f * dt);
+    g_lyrAnim.smoothLineIdx += ((float)activeIdx - g_lyrAnim.smoothLineIdx) * scrollEase;
+
+    // Detect dominant script for clean column alignment (Arabic -> right-aligned RTL, Latin -> left-aligned LTR)
+    int rtlCount = 0;
+    for (const auto& l : st.lines) if (l.isRtl) rtlCount++;
+    bool mostlyRtl = (rtlCount * 2 >= (int)st.lines.size());
+
+    float baseSize = cfg.lyricsFontSize;
+    float rowStep = baseSize * 2.25f;
+
+    IDWriteTextFormat* tfActive = nullptr;
+    IDWriteTextFormat* tfRegular = nullptr;
+    g_origCreateTextFormat(g_dwriteFactory, cfg.lyricsFont.c_str(), nullptr,
+        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, baseSize, L"", &tfActive);
+    g_origCreateTextFormat(g_dwriteFactory, cfg.lyricsFont.c_str(), nullptr,
+        DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, baseSize * 0.84f, L"", &tfRegular);
+
+    int minDraw = std::max(0, activeIdx - 3);
+    int maxDraw = std::min((int)st.lines.size() - 1, activeIdx + 4);
+
+    for (int i = minDraw; i <= maxDraw; i++) {
+        float dist = (float)i - g_lyrAnim.smoothLineIdx;
+        float absDist = std::fabs(dist);
+
+        // Target scale & opacity (Apple Music kinetic depth curve!)
+        float targetScale = (i == activeIdx) ? 1.08f : std::max(0.86f, 0.96f - absDist * 0.04f);
+        float targetAlpha = (i == activeIdx) ? 1.00f
+            : (absDist <= 1.2f ? (dist < 0 ? 0.44f : 0.56f)
+            : (absDist <= 2.3f ? 0.24f : 0.10f));
+
+        float paramEase = 1.0f - std::exp(-9.0f * dt);
+        g_lyrAnim.lineScale[i] += (targetScale - g_lyrAnim.lineScale[i]) * paramEase;
+        g_lyrAnim.lineAlpha[i] += (targetAlpha - g_lyrAnim.lineAlpha[i]) * paramEase;
+
+        float sc = g_lyrAnim.lineScale[i];
+        float al = g_lyrAnim.lineAlpha[i];
+        float yPos = centerY + dist * rowStep - baseSize * 0.72f;
+        if (yPos < colTop - rowStep || yPos > colBottom + rowStep) continue;
+
+        const auto& ln = st.lines[i];
+        IDWriteTextFormat* useTf = (i == activeIdx && tfActive) ? tfActive : (tfRegular ? tfRegular : tfActive);
+        if (!useTf) continue;
+
+        IDWriteTextLayout* lay = nullptr;
+        if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, ln.text.c_str(), (UINT32)ln.text.size(), useTf, colW / sc, rowStep * 1.4f, &lay)) && lay) {
+            bool lineRtl = ln.isRtl || mostlyRtl;
+            lay->SetReadingDirection(lineRtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+            lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING); // LEADING in RTL = right-aligned, in LTR = left-aligned!
+            lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+
+            // Pivot scale cleanly from the aligned edge (right edge for Arabic RTL, left edge for English LTR)
+            float pivotX = lineRtl ? colRight : colLeft;
+            float pivotY = yPos + baseSize * 0.65f;
+            rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F(pivotX, pivotY)));
+            float drawX = lineRtl ? (colRight - colW / sc) : colLeft;
+
+            // Soft ambient glow behind the active line
+            if (i == activeIdx) {
+                ID2D1SolidColorBrush* glowBr = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(pal.accent.r * 0.85f + 0.15f, pal.accent.g * 0.85f + 0.15f, pal.accent.b * 0.85f + 0.15f, 0.22f * al), &glowBr)) && glowBr) {
+                    const float offs[4][2] = { {-2.5f, 0}, {2.5f, 0}, {0, -2.5f}, {0, 2.5f} };
+                    for (auto& o : offs) {
+                        g_origDrawTextLayout(rt, D2D1::Point2F(drawX + o[0], yPos + o[1]), lay, glowBr, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    }
+                    glowBr->Release();
+                }
+            }
+
+            ID2D1SolidColorBrush* textBr = nullptr;
+            D2D1_COLOR_F tcol = (i == activeIdx)
+                ? D2D1::ColorF(1.0f, 1.0f, 1.0f, al)
+                : D2D1::ColorF(0.90f, 0.92f, 1.0f, al);
+            if (SUCCEEDED(rt->CreateSolidColorBrush(tcol, &textBr)) && textBr) {
+                g_origDrawTextLayout(rt, D2D1::Point2F(drawX, yPos), lay, textBr, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                textBr->Release();
+            }
+            lay->Release();
+        }
+    }
+
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    rt->PopAxisAlignedClip();
+
+    // Subtle tiny source badge at bottom-right of lyrics area
+    if (!st.sourceLabel.empty()) {
+        std::wstring badge = (st.isSynced ? L"Synced \u2022 " : L"Lyrics \u2022 ") + st.sourceLabel;
+        IDWriteTextFormat* tfB = nullptr;
+        if (SUCCEEDED(g_origCreateTextFormat(g_dwriteFactory, L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"", &tfB)) && tfB) {
+            IDWriteTextLayout* layB = nullptr;
+            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, badge.c_str(), (UINT32)badge.size(), tfB, 340.0f, 22.0f, &layB)) && layB) {
+                layB->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                ID2D1SolidColorBrush* brB = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.88f, 0.98f, 0.34f), &brB)) && brB) {
+                    g_origDrawTextLayout(rt, D2D1::Point2F(colRight - 340.0f, colBottom + 8.0f), layB, brB, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    brB->Release();
+                }
+                layB->Release();
+            }
+            tfB->Release();
+        }
+    }
+
+    if (tfActive) tfActive->Release();
+    if (tfRegular) tfRegular->Release();
+    rt->SetTransform(savedXform);
+}
+
+static bool TrySuppressFullscreenSceneBg(ID2D1RenderTarget* rt, float w, float h) {
+    if (!GetSettingsCopy().musicSceneRevamp) return false;
+    if (!IsTrueFullscreenRenderTarget(rt) || !IsMusicSceneOpenWithoutVideo()) return false;
+    D2D1_SIZE_F rtSz = rt->GetSize();
+    return (w >= rtSz.width * 0.70f && h >= rtSz.height * 0.70f);
+}
+
+static void STDMETHODCALLTYPE Hook_DrawBitmapRT(
+    ID2D1RenderTarget* rt, ID2D1Bitmap* bmp, const D2D1_RECT_F* dst,
+    FLOAT opacity, D2D1_BITMAP_INTERPOLATION_MODE mode, const D2D1_RECT_F* src)
+{
+    if (bmp && GetSettingsCopy().musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
+        D2D1_RECT_F lr = dst ? *dst : D2D1::RectF(0, 0, bmp->GetSize().width, bmp->GetSize().height);
+        D2D1_MATRIX_3X2_F xf; rt->GetTransform(&xf);
+        D2D1_POINT_2F p0 = TransformPt(xf, D2D1::Point2F(lr.left, lr.top));
+        D2D1_POINT_2F p1 = TransformPt(xf, D2D1::Point2F(lr.right, lr.bottom));
+        if (TrySuppressFullscreenSceneBg(rt, std::fabs(p1.x - p0.x), std::fabs(p1.y - p0.y))) return;
+    }
+    g_origDrawBitmapRT(rt, bmp, dst, opacity, mode, src);
+}
+
+static void STDMETHODCALLTYPE Hook_DrawBitmapDC(
+    ID2D1DeviceContext* dc, ID2D1Bitmap* bmp, const D2D1_RECT_F* dst,
+    FLOAT opacity, D2D1_INTERPOLATION_MODE mode, const D2D1_RECT_F* src, const D2D1_MATRIX_4X4_F* xform)
+{
+    if (bmp && GetSettingsCopy().musicSceneRevamp && IsTrueFullscreenRenderTarget(dc) && IsMusicSceneOpenWithoutVideo()) {
+        D2D1_RECT_F lr = dst ? *dst : D2D1::RectF(0, 0, bmp->GetSize().width, bmp->GetSize().height);
+        D2D1_MATRIX_3X2_F xf; dc->GetTransform(&xf);
+        D2D1_POINT_2F p0 = TransformPt(xf, D2D1::Point2F(lr.left, lr.top));
+        D2D1_POINT_2F p1 = TransformPt(xf, D2D1::Point2F(lr.right, lr.bottom));
+        if (TrySuppressFullscreenSceneBg(dc, std::fabs(p1.x - p0.x), std::fabs(p1.y - p0.y))) return;
+    }
+    g_origDrawBitmapDC(dc, bmp, dst, opacity, mode, src, xform);
+}
+
+static void STDMETHODCALLTYPE Hook_DrawImageDC(
+    ID2D1DeviceContext* dc, ID2D1Image* image, const D2D1_POINT_2F* targetOffset,
+    const D2D1_RECT_F* imageRect, D2D1_INTERPOLATION_MODE interpMode, D2D1_COMPOSITE_MODE compMode)
+{
+    if (image && GetSettingsCopy().musicSceneRevamp && IsTrueFullscreenRenderTarget(dc) && IsMusicSceneOpenWithoutVideo()) {
+        D2D1_RECT_F wb{};
+        if (SUCCEEDED(dc->GetImageWorldBounds(image, &wb))) {
+            if (TrySuppressFullscreenSceneBg(dc, wb.right - wb.left, wb.bottom - wb.top)) return;
+        }
+    }
+    g_origDrawImageDC(dc, image, targetOffset, imageRect, interpMode, compMode);
+}
+
+static void STDMETHODCALLTYPE Hook_Clear(ID2D1RenderTarget* rt, const D2D1_COLOR_F* color) {
+    Settings cfg = GetSettingsCopy();
+    if (cfg.musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
+        // Re-draw our single-pass split-screen backdrop right on Clear so it's never wiped
+        {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            g_frames[rt].sceneRevampDrawnThisFrame = true;
+        }
+        DrawSplitScreenBackdropAndArtwork(rt, cfg);
+        return;
+    }
+    g_origClear(rt, color);
+}
+
+// ============================================================================
+// DIRECTWRITE HOOKS: Clock Font + RTL Enforcement + Layout Tracking
+// ============================================================================
+static HRESULT STDMETHODCALLTYPE Hook_CreateTextFormat(
+    IDWriteFactory* self, const WCHAR* fontFamilyName, IDWriteFontCollection* fontCollection,
+    DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch,
+    FLOAT fontSize, const WCHAR* localeName, IDWriteTextFormat** textFormat)
+{
+    Settings cfg = GetSettingsCopy();
+    const WCHAR* useFont = fontFamilyName;
+    if (cfg.customClockFont && fontFamilyName && _wcsicmp(fontFamilyName, L"Bahnschrift") == 0) {
+        useFont = cfg.clockFont.c_str();
+        weight = cfg.clockWeight;
+        stretch = cfg.clockStretch;
+        fontSize *= cfg.clockSizeScale;
+    }
+    return g_origCreateTextFormat(self, useFont, fontCollection, weight, style, stretch, fontSize, localeName, textFormat);
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateTextLayout(
+    IDWriteFactory* self, const WCHAR* str, UINT32 len, IDWriteTextFormat* fmt,
+    FLOAT maxW, FLOAT maxH, IDWriteTextLayout** layout)
+{
+    HRESULT hr = g_origCreateTextLayout(self, str, len, fmt, maxW, maxH, layout);
+    if (SUCCEEDED(hr) && layout && *layout && str && len > 0) {
+        std::wstring text(str, len);
+        Settings cfg = GetSettingsCopy();
+        if ((cfg.fixArabicLyrics || cfg.musicSceneRevamp) && len >= 2 && ContainsArabic(text)) {
+            (*layout)->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+        }
+
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        if (g_layouts.size() > 2048) ClearLayoutsLocked();
+        auto old = g_layouts.find(*layout);
+        if (old != g_layouts.end() && old->second.format) old->second.format->Release();
+        float sz = fmt ? fmt->GetFontSize() : 14.0f;
+        if (fmt) fmt->AddRef();
+        g_layouts[*layout] = LayoutMeta{ std::move(text), fmt, sz };
+    }
+    return hr;
+}
+
+// ============================================================================
+// RENDER PASS OVERLAYS (Background Apps Chevron + Fallback Arabic RTL Lyrics)
+// ============================================================================
+static void DrawBackgroundAppsChevronFix(ID2D1RenderTarget* rt, const FrameState& fs, const Settings& cfg) {
+    if (!fs.hasLangCode) return;
+
+    ID2D1Factory* rtFactory = nullptr;
+    rt->GetFactory(&rtFactory);
+
+    float cx = fs.langX - cfg.trayChevronOffsetX;
+    float cy = fs.langY;
+    float tileH = 34.0f;
+
+    float bestDist = 1e9f;
+    for (const auto& rc : fs.squareTiles) {
+        float tcx = (rc.rect.left + rc.rect.right) * 0.5f;
+        float tcy = (rc.rect.top + rc.rect.bottom) * 0.5f;
+        float dx = fs.langX - tcx;
+        float dy = std::fabs(fs.langY - tcy);
+        if (dx >= 16.0f && dx <= 88.0f && dy <= 28.0f && dx < bestDist) {
+            bestDist = dx;
+            cx = tcx;
+            cy = tcy;
+            tileH = rc.rect.bottom - rc.rect.top;
+        }
+    }
+
+    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
+    if (hDock) {
+        RECT dr{};
+        if (GetWindowRect(hDock, &dr)) {
+            D2D1_SIZE_U pix = rt->GetPixelSize();
+            D2D1_SIZE_F dip = rt->GetSize();
+            float sx = (dip.width > 1.0f) ? ((float)pix.width / dip.width) : 1.0f;
+            float sy = (dip.height > 1.0f) ? ((float)pix.height / dip.height) : 1.0f;
+            std::lock_guard<std::mutex> lk(g_uiMtx);
+            g_chevronScreenX = dr.left + (int)std::lround(cx * sx);
+            g_chevronScreenY = dr.top + (int)std::lround(cy * sy);
+            g_lastChevronTick = GetTickCount64();
+        }
+    }
+
+    if (!cfg.fixBackgroundAppsIcon) {
+        if (rtFactory) rtFactory->Release();
+        return;
+    }
+
+    D2D1_MATRIX_3X2_F savedXform;
+    rt->GetTransform(&savedXform);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    float cw = std::clamp(tileH * 0.175f, 5.2f, 8.5f);
+    float ch = std::clamp(tileH * 0.10f, 3.0f, 5.0f);
+
+    ID2D1SolidColorBrush* brush = nullptr;
+    D2D1_COLOR_F col = fs.langColor;
+    col.a = 0.94f;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(col, &brush)) && brush) {
+        ID2D1StrokeStyle* stroke = nullptr;
+        if (rtFactory) {
+            D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+                D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+            rtFactory->CreateStrokeStyle(sp, nullptr, 0, &stroke);
+        }
+        float w = std::clamp(tileH * 0.06f, 1.9f, 2.6f);
+        rt->DrawLine(D2D1::Point2F(cx - cw, cy + ch * 0.55f), D2D1::Point2F(cx, cy - ch * 0.85f), brush, w, stroke);
+        rt->DrawLine(D2D1::Point2F(cx, cy - ch * 0.85f), D2D1::Point2F(cx + cw, cy + ch * 0.55f), brush, w, stroke);
+        if (stroke) stroke->Release();
+        brush->Release();
+    }
+
+    rt->SetTransform(savedXform);
+    if (rtFactory) rtFactory->Release();
+}
+
+static void FlushReconstructedArabicLyrics(ID2D1RenderTarget* rt, const std::vector<BufferedGlyph>& glyphs) {
+    if (glyphs.empty() || !g_dwriteFactory) return;
+
+    struct Row {
+        float avgY;
+        IDWriteTextFormat* fmt;
+        float fontSize;
+        D2D1_COLOR_F fillColor;
+        D2D1_COLOR_F outlineColor;
+        bool hasOutline;
+        D2D1_DRAW_TEXT_OPTIONS opts;
+        std::vector<const BufferedGlyph*> fgChars;
+    };
+
+    std::vector<Row> rows;
+    for (const auto& g : glyphs) {
+        Row* target = nullptr;
+        for (auto& r : rows) {
+            if (std::fabs(r.avgY - g.y) <= std::max(28.0f, r.fontSize * 0.65f)) { target = &r; break; }
+        }
+        if (!target) {
+            Row nr{};
+            nr.avgY = g.y; nr.fmt = g.format; nr.fontSize = g.fontSize;
+            nr.fillColor = g.isOutline ? D2D1::ColorF(1, 1, 1, g.color.a) : g.color;
+            nr.outlineColor = g.isOutline ? g.color : D2D1::ColorF(0.18f, 0.10f, 0.14f, 0.88f);
+            nr.hasOutline = g.isOutline; nr.opts = g.opts;
+            if (!g.isOutline) nr.fgChars.push_back(&g);
+            rows.push_back(std::move(nr));
+        } else {
+            if (g.isOutline) { target->outlineColor = g.color; target->hasOutline = true; }
+            else {
+                bool dup = false;
+                for (const auto* ex : target->fgChars) {
+                    if (ex->text == g.text && std::fabs(ex->x - g.x) <= 10.0f) { dup = true; break; }
+                }
+                if (!dup) {
+                    target->fgChars.push_back(&g);
+                    target->fillColor = g.color;
+                    target->avgY = (target->avgY * (target->fgChars.size() - 1) + g.y) / target->fgChars.size();
+                }
+            }
+        }
+    }
+
+    D2D1_MATRIX_3X2_F savedXform;
+    rt->GetTransform(&savedXform);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    for (auto& r : rows) {
+        if (r.fgChars.empty() || !r.fmt) continue;
+        std::sort(r.fgChars.begin(), r.fgChars.end(), [](const BufferedGlyph* a, const BufferedGlyph* b) { return a->x < b->x; });
+        std::wstring fullLine;
+        float minX = r.fgChars.front()->x;
+        float maxX = r.fgChars.back()->x + std::max(r.fgChars.back()->charW, r.fontSize * 0.5f);
+        for (size_t i = 0; i < r.fgChars.size(); i++) {
+            if (i > 0) {
+                const BufferedGlyph* prev = r.fgChars[i - 1];
+                const BufferedGlyph* curr = r.fgChars[i];
+                float emptyGap = curr->x - (prev->x + prev->charW);
+                if (emptyGap >= r.fontSize * 0.31f && !fullLine.empty() && fullLine.back() != L' ') fullLine.push_back(L' ');
+            }
+            fullLine += r.fgChars[i]->text;
+        }
+        float spanW = std::max(520.0f, (maxX - minX) + r.fontSize * 3.5f);
+        float centerX = (minX + maxX) * 0.5f;
+        float boxLeft = centerX - spanW * 0.5f;
+
+        IDWriteTextLayout* rtlLayout = nullptr;
+        if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, fullLine.c_str(), (UINT32)fullLine.size(), r.fmt, spanW, r.fontSize * 2.2f, &rtlLayout)) && rtlLayout) {
+            rtlLayout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+            rtlLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            rtlLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (r.hasOutline) {
+                ID2D1SolidColorBrush* outBrush = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(r.outlineColor, &outBrush)) && outBrush) {
+                    float rad = std::clamp(r.fontSize * 0.055f, 2.2f, 4.5f);
+                    for (int k = 0; k < 8; k++) {
+                        float ang = k * (3.14159265f / 4.0f);
+                        g_origDrawTextLayout(rt, D2D1::Point2F(boxLeft + std::cos(ang) * rad, r.avgY + std::sin(ang) * rad), rtlLayout, outBrush, r.opts);
+                    }
+                    outBrush->Release();
+                }
+            }
+            ID2D1SolidColorBrush* fillBrush = nullptr;
+            if (SUCCEEDED(rt->CreateSolidColorBrush(r.fillColor, &fillBrush)) && fillBrush) {
+                g_origDrawTextLayout(rt, D2D1::Point2F(boxLeft, r.avgY), rtlLayout, fillBrush, r.opts);
+                fillBrush->Release();
+            }
+            rtlLayout->Release();
+        }
+    }
+    rt->SetTransform(savedXform);
+}
+
+static bool InterceptTextDraw(
+    ID2D1RenderTarget* rt, const std::wstring& text, IDWriteTextFormat* fmt,
+    float fontSize, D2D1_POINT_2F origin, float boxW, float boxH, ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS opts)
+{
+    Settings cfg = GetSettingsCopy();
+    D2D1_MATRIX_3X2_F xform;
+    rt->GetTransform(&xform);
+    D2D1_POINT_2F wp = TransformPt(xform, origin);
+    float scale = std::max(std::fabs(xform._11), 0.1f);
+    float effSize = fontSize * scale;
+    float effW = boxW * scale;
+
+    // 0a. Suppress Glass Dock's built-in lyrics on the fullscreen Music Scene RT
+    if (cfg.musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
+        D2D1_SIZE_F sz = rt->GetSize();
+        if (wp.y >= sz.height * 0.28f && wp.y <= sz.height * 0.88f) {
+            return true;
+        }
+    }
+
+    // 0b. Intercept Glass Dock's giant squished clock on ANY RT (dedicated ~900x400 overlay, fullscreen RT, or resized RT)!
+    //     Nothing else in Glass Dock ever renders text >= 58px tall — so this works in BOTH normal & Fullscreen Music Scene!
+    if (cfg.customClockFont && IsMusicSceneOpenWithoutVideo()) {
+        float scaleY = std::max(std::fabs(xform._22), scale);
+        float effH = std::max(effSize, boxH * scaleY);
+        if ((IsClockOverlayRenderTarget(rt) || IsTrueFullscreenRenderTarget(rt)) &&
+            effH >= 10.0f && effH <= 36.0f && wp.y >= 0.0f && wp.y <= 140.0f) {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            auto& fs = g_frames[rt];
+            float bot = wp.y + std::max(effH, boxH * scaleY);
+            if (bot > fs.clockDateBottomY && bot < 160.0f) fs.clockDateBottomY = bot;
+        }
+        if (effH >= 58.0f) {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            auto& fs = g_frames[rt];
+            fs.capturedSceneClock = true;
+            if (text.find(L':') != std::wstring::npos && text.size() <= 10) {
+                fs.sceneClockText = text;
+            }
+            return true; // Suppress all 7 shadow passes + 1 squished fill pass; EndDraw renders one crisp un-squished clock!
+        }
+    }
+
+    // 1. Track Background apps popup header & item rows
+    if ((cfg.toggleBgAppsOnSecondClick || cfg.nativeTrayContextMenu) && effSize <= 24.0f && !text.empty()) {
+        D2D1_SIZE_U pix = rt->GetPixelSize();
+        if (pix.width >= 200 && pix.width <= 620 && pix.height >= 120 && pix.height <= 900) {
+            if (text == L"Background apps" || text == L"Apps en arri\u00E8re-plan") {
+                std::lock_guard<std::mutex> lk(g_gfxMtx);
+                g_frames[rt].isBgAppsPopup = true;
+            } else if (wp.x >= 40.0f && text.size() >= 2 && text.size() <= 120) {
+                float yBot = wp.y + std::max(effSize * 1.4f, boxH * scale);
+                std::lock_guard<std::mutex> lk(g_gfxMtx);
+                g_frames[rt].popupItems.push_back(PopupTextItem{ text, wp.y, yBot });
+            }
+        }
+    }
+
+    // 2. Track keyboard language ("EN", "AR", "FR", etc.) on the Dock RT!
+    if ((cfg.fixBackgroundAppsIcon || cfg.toggleBgAppsOnSecondClick) && effSize <= 24.0f && IsTwoLetterLangCode(text)) {
+        D2D1_COLOR_F col = ExtractBrushColor(brush);
+        float centerY = (boxH > effSize * 1.25f) ? (wp.y + (boxH * scale) * 0.5f) : (wp.y + effSize * 0.55f);
+        float anchorX = wp.x;
+        if (fmt && fmt->GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_CENTER && boxW > 4.0f) {
+            anchorX = wp.x + effW * 0.5f - effSize * 0.65f;
+        }
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto& fs = g_frames[rt];
+        fs.hasLangCode = true;
+        fs.langX = anchorX;
+        fs.langY = centerY;
+        fs.langH = effSize;
+        fs.langColor = col;
+    }
+
+    // 3. Fallback Arabic lyric reconstruction (only if user disables musicSceneRevamp!)
+    if (!cfg.musicSceneRevamp && cfg.fixArabicLyrics && effSize >= 24.0f && (IsArabicLyricFragment(text) || IsArabicPunctOnly(text))) {
+        D2D1_COLOR_F col = ExtractBrushColor(brush);
+        bool isOutline = ColorLuma(col) <= 0.62f;
+        if (IsArabicPunctOnly(text) && (text[0] == L'!' || text[0] == L'?')) {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            if (g_frames[rt].arabicGlyphs.empty()) return false;
+        }
+        if (fmt) fmt->AddRef();
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto& fs = g_frames[rt];
+        fs.arabicGlyphs.push_back(BufferedGlyph{ wp.x, wp.y, effW, text, fmt, effSize, col, opts, isOutline, fs.glyphSeq++ });
+        return true;
+    }
+
+    return false;
+}
+
+static void STDMETHODCALLTYPE Hook_BeginDraw(ID2D1RenderTarget* rt) {
+    g_origBeginDraw(rt);
+    std::vector<BufferedGlyph> leftover;
+    {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto& fs = g_frames[rt];
+        fs.hasLangCode = false;
+        fs.isBgAppsPopup = false;
+        fs.sceneRevampDrawnThisFrame = false;
+        fs.capturedSceneClock = false;
+        fs.clockDateBottomY = 0.0f;
+        fs.sceneClockText.clear();
+        fs.sceneClockColor = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f);
+        fs.sceneClockColorLuma = -1.0f;
+        fs.squareTiles.clear();
+        fs.popupItems.clear();
+        leftover.swap(fs.arabicGlyphs);
+        fs.glyphSeq = 0;
+    }
+    ReleaseGlyphList(leftover);
+
+    Settings cfg = GetSettingsCopy();
+    if (cfg.musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
+        {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            g_frames[rt].sceneRevampDrawnThisFrame = true;
+        }
+        DrawSplitScreenBackdropAndArtwork(rt, cfg);
+    }
+}
+
+static void STDMETHODCALLTYPE Hook_FillRoundedRect(ID2D1RenderTarget* rt, const D2D1_ROUNDED_RECT* rr, ID2D1Brush* brush) {
+    if (rr) {
+        D2D1_MATRIX_3X2_F xform;
+        rt->GetTransform(&xform);
+        D2D1_POINT_2F p0 = TransformPt(xform, D2D1::Point2F(rr->rect.left, rr->rect.top));
+        D2D1_POINT_2F p1 = TransformPt(xform, D2D1::Point2F(rr->rect.right, rr->rect.bottom));
+        float w = std::fabs(p1.x - p0.x), h = std::fabs(p1.y - p0.y);
+        if (w >= 22.0f && w <= 72.0f && h >= 22.0f && h <= 72.0f && std::fabs(w - h) <= 10.0f) {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            g_frames[rt].squareTiles.push_back(RectCandidate{ D2D1::RectF(std::min(p0.x, p1.x), std::min(p0.y, p1.y), std::max(p0.x, p1.x), std::max(p0.y, p1.y)) });
+        }
+    }
+    g_origFillRoundedRect(rt, rr, brush);
+}
+
+static void STDMETHODCALLTYPE Hook_DrawText(
+    ID2D1RenderTarget* rt, const WCHAR* str, UINT32 len, IDWriteTextFormat* fmt,
+    const D2D1_RECT_F* rect, ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS opts, DWRITE_MEASURING_MODE mode)
+{
+    if (str && len > 0 && rect && fmt) {
+        std::wstring text(str, len);
+        float sz = fmt->GetFontSize();
+        float bw = rect->right - rect->left;
+        float bh = rect->bottom - rect->top;
+        float charW = bw;
+        if (len <= 3 && sz >= 24.0f && IsArabicLyricFragment(text) && g_dwriteFactory) {
+            IDWriteTextLayout* mLay = nullptr;
+            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, str, len, fmt, 1000.0f, sz * 2.0f, &mLay)) && mLay) {
+                DWRITE_TEXT_METRICS tm{};
+                if (SUCCEEDED(mLay->GetMetrics(&tm)) && tm.width > 2.0f) charW = tm.width;
+                mLay->Release();
+            }
+        }
+        if (InterceptTextDraw(rt, text, fmt, sz, D2D1::Point2F(rect->left, rect->top), charW, bh, brush, opts)) {
+            return;
+        }
+        if (GetSettingsCopy().fixArabicLyrics && len >= 2 && ContainsArabic(text) && g_dwriteFactory) {
+            IDWriteTextLayout* rtlLayout = nullptr;
+            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, str, len, fmt, std::max(1.0f, bw), std::max(1.0f, bh), &rtlLayout)) && rtlLayout) {
+                rtlLayout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                g_origDrawTextLayout(rt, D2D1::Point2F(rect->left, rect->top), rtlLayout, brush, opts);
+                rtlLayout->Release();
+                return;
+            }
+        }
+    }
+    g_origDrawText(rt, str, len, fmt, rect, brush, opts, mode);
+}
+
+static void STDMETHODCALLTYPE Hook_DrawTextLayout(
+    ID2D1RenderTarget* rt, D2D1_POINT_2F origin, IDWriteTextLayout* layout,
+    ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS opts)
+{
+    LayoutMeta meta;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto it = g_layouts.find(layout);
+        if (it != g_layouts.end()) {
+            meta.text = it->second.text;
+            meta.format = it->second.format;
+            if (meta.format) meta.format->AddRef();
+            meta.fontSize = it->second.fontSize;
+            found = true;
+        }
+    }
+
+    if (found) {
+        float bw = 0.0f, bh = 0.0f;
+        D2D1_POINT_2F adjOrigin = origin;
+        DWRITE_TEXT_METRICS tm{};
+        if (layout && SUCCEEDED(layout->GetMetrics(&tm))) {
+            adjOrigin.x += tm.left;
+            adjOrigin.y += tm.top;
+            bw = tm.width;
+            bh = tm.height;
+        }
+        bool sup = InterceptTextDraw(rt, meta.text, meta.format, meta.fontSize, adjOrigin, bw, bh, brush, opts);
+        if (meta.format) meta.format->Release();
+        if (sup) return;
+    } else if (layout && IsMusicSceneOpenWithoutVideo()) {
+        // Even if layout was created before mod reload or evicted from g_layouts, inspect its live font size & metrics directly!
+        float bw = 0.0f, bh = 0.0f;
+        D2D1_POINT_2F adjOrigin = origin;
+        DWRITE_TEXT_METRICS tm{};
+        if (SUCCEEDED(layout->GetMetrics(&tm))) {
+            adjOrigin.x += tm.left;
+            adjOrigin.y += tm.top;
+            bw = tm.width;
+            bh = tm.height;
+        }
+        float layFontSz = 0.0f;
+        layout->GetFontSize(0, &layFontSz);
+        if (layFontSz <= 0.1f) layFontSz = static_cast<IDWriteTextFormat*>(layout)->GetFontSize();
+        if (InterceptTextDraw(rt, L"", layout, layFontSz, adjOrigin, bw, bh, brush, opts)) {
+            return;
+        }
+    }
+
+    g_origDrawTextLayout(rt, origin, layout, brush, opts);
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t1, D2D1_TAG* t2) {
+    Settings cfg = GetSettingsCopy();
+    FrameState fsCopy;
+    std::vector<BufferedGlyph> glyphsCopy;
+    std::vector<PopupTextItem> popupItemsCopy;
+    bool isBgPopup = false;
+    bool drewScene = false;
+    bool capturedClock = false;
+    float dateBottomY = 0.0f;
+    std::wstring clockTextCopy;
+    {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto it = g_frames.find(rt);
+        if (it != g_frames.end()) {
+            fsCopy.hasLangCode = it->second.hasLangCode;
+            fsCopy.langX = it->second.langX;
+            fsCopy.langY = it->second.langY;
+            fsCopy.langH = it->second.langH;
+            fsCopy.langColor = it->second.langColor;
+            fsCopy.squareTiles = it->second.squareTiles;
+            isBgPopup = it->second.isBgAppsPopup;
+            drewScene = it->second.sceneRevampDrawnThisFrame;
+            capturedClock = it->second.capturedSceneClock;
+            dateBottomY = it->second.clockDateBottomY;
+            clockTextCopy = it->second.sceneClockText;
+            if (isBgPopup) popupItemsCopy = it->second.popupItems;
+            glyphsCopy.swap(it->second.arabicGlyphs);
+        }
+    }
+
+    // 1. Publish Background apps popup rows in exact physical screen coordinates
+    if (isBgPopup) {
+        HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
+        if (hMenu && IsWindowVisible(hMenu)) {
+            RECT mr{};
+            if (GetWindowRect(hMenu, &mr)) {
+                D2D1_SIZE_U pix = rt->GetPixelSize();
+                D2D1_SIZE_F dip = rt->GetSize();
+                using FnGetDpiForWindow = UINT(WINAPI*)(HWND);
+                static auto pGetDpiForWindow = (FnGetDpiForWindow)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+                float dpiScale = pGetDpiForWindow ? ((float)pGetDpiForWindow(hMenu) / 96.0f) : 1.0f;
+                if (dpiScale < 0.75f || dpiScale > 4.0f) dpiScale = 1.0f;
+
+                float sy = (dip.height > 1.0f && pix.height > 0) ? ((float)pix.height / dip.height) : 1.0f;
+                int mrH = (int)(mr.bottom - mr.top);
+                int cardTop = mr.top;
+                if ((int)pix.height > 0 && mrH > (int)pix.height + 20) {
+                    int bottomGap = (int)std::lround(44.0f * dpiScale);
+                    cardTop = (int)mr.bottom - bottomGap - (int)pix.height;
+                    if (cardTop < mr.top) cardTop = mr.top;
+                }
+                std::vector<BgAppScreenRow> screenRows;
+                screenRows.reserve(popupItemsCopy.size());
+                for (const auto& it : popupItemsCopy) {
+                    screenRows.push_back(BgAppScreenRow{
+                        it.text,
+                        cardTop + (int)std::lround(it.yTop * sy),
+                        cardTop + (int)std::lround(it.yBottom * sy)
+                    });
+                }
+                std::lock_guard<std::mutex> lk(g_uiMtx);
+                g_lastBgAppsDrawTick = GetTickCount64();
+                g_bgAppsMenuRect = mr;
+                g_bgAppsRows = std::move(screenRows);
+            }
+        }
+    }
+
+    // 2a. Render crisp, un-squished compact clock matching the Date font on the ~900x400 clock overlay RT!
+    if (capturedClock && cfg.customClockFont && g_dwriteFactory) {
+        if (clockTextCopy.empty()) {
+            SYSTEMTIME stNow{};
+            GetLocalTime(&stNow);
+            int h12 = stNow.wHour % 12;
+            if (h12 == 0) h12 = 12;
+            wchar_t tbuf[16]{};
+            swprintf_s(tbuf, L"%d:%02d", h12, (int)stNow.wMinute);
+            clockTextCopy = tbuf;
+        }
+        D2D1_SIZE_F sz = rt->GetSize();
+        D2D1_MATRIX_3X2_F savedXf;
+        rt->GetTransform(&savedXf);
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+        // Natural 1:1 un-squished proportions (~96px at 100%, ~72px at 75%), sitting neatly below the Date!
+        float clkSize = (IsClockOverlayRenderTarget(rt) ? 104.0f : std::clamp(sz.height * 0.095f, 64.0f, 114.0f)) * cfg.clockSizeScale;
+        float clkTop = (dateBottomY > 10.0f) ? (dateBottomY + 4.0f) : (IsClockOverlayRenderTarget(rt) ? 58.0f : sz.height * 0.072f);
+
+        BitmapPalette clkPal{};
+        {
+            std::lock_guard<std::mutex> lk(g_gfxMtx);
+            clkPal = g_latestCover.pal;
+        }
+        IDWriteTextFormat* tfClk = nullptr;
+        if (SUCCEEDED(g_origCreateTextFormat(g_dwriteFactory, cfg.clockFont.c_str(), nullptr,
+            cfg.clockWeight, DWRITE_FONT_STYLE_NORMAL, cfg.clockStretch, clkSize, L"", &tfClk)) && tfClk) {
+            IDWriteTextLayout* layC = nullptr;
+            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, clockTextCopy.c_str(), (UINT32)clockTextCopy.size(),
+                tfClk, sz.width, clkSize * 1.45f, &layC)) && layC) {
+                layC->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                layC->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+                // Clean subtle drop shadow matching Date legibility
+                ID2D1SolidColorBrush* shBr = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.36f), &shBr)) && shBr) {
+                    g_origDrawTextLayout(rt, D2D1::Point2F(0.0f, clkTop + 3.0f), layC, shBr, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    shBr->Release();
+                }
+                // Crisp clean white softly kissed by album cover accent
+                D2D1_COLOR_F fg = D2D1::ColorF(
+                    std::clamp(0.86f + clkPal.accent.r * 0.14f, 0.84f, 1.0f),
+                    std::clamp(0.86f + clkPal.accent.g * 0.14f, 0.84f, 1.0f),
+                    std::clamp(0.86f + clkPal.accent.b * 0.14f, 0.84f, 1.0f),
+                    0.98f);
+                ID2D1SolidColorBrush* fgBr = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(fg, &fgBr)) && fgBr) {
+                    g_origDrawTextLayout(rt, D2D1::Point2F(0.0f, clkTop), layC, fgBr, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    fgBr->Release();
+                }
+                layC->Release();
+            }
+            tfClk->Release();
+        }
+        rt->SetTransform(savedXf);
+    }
+
+    // 2b. Render reworked right-column Apple Music kinetic lyrics on the fullscreen Music Scene!
+    if (drewScene && cfg.musicSceneRevamp) {
+        DrawKineticRightColumnLyrics(rt, cfg);
+    }
+
+    // 3. Dock chevron + fallback Arabic reconstruction
+    if ((cfg.fixBackgroundAppsIcon || cfg.toggleBgAppsOnSecondClick) && fsCopy.hasLangCode) {
+        DrawBackgroundAppsChevronFix(rt, fsCopy, cfg);
+    }
+    if (!cfg.musicSceneRevamp && cfg.fixArabicLyrics && !glyphsCopy.empty()) {
+        FlushReconstructedArabicLyrics(rt, glyphsCopy);
+    }
+    ReleaseGlyphList(glyphsCopy);
+
+    HRESULT hr = g_origEndDraw(rt, t1, t2);
+    if (FAILED(hr) && hr == (HRESULT)D2DERR_RECREATE_TARGET) {
+        std::lock_guard<std::mutex> lk(g_gfxMtx);
+        auto it = g_frames.find(rt);
+        if (it != g_frames.end()) {
+            if (it->second.localCoverBmp) it->second.localCoverBmp->Release();
+            ReleaseGlyphList(it->second.arabicGlyphs);
+            g_frames.erase(it);
+        }
+    }
+    return hr;
+}
+
+static void HookRenderTargetVtable(ID2D1RenderTarget* rt, bool isDeviceContext, bool applyNow) {
+    if (!rt) return;
+    void** vtbl = *(void***)rt;
+    bool needApply = false;
+    if (!g_d2dRtHooked.exchange(true)) {
+        Wh_SetFunctionHook(vtbl[4],  (void*)Hook_CreateBitmapRT,        (void**)&g_origCreateBitmapRT);
+        Wh_SetFunctionHook(vtbl[5],  (void*)Hook_CreateBitmapFromWicRT, (void**)&g_origCreateBitmapFromWicRT);
+        Wh_SetFunctionHook(vtbl[19], (void*)Hook_FillRoundedRect,       (void**)&g_origFillRoundedRect);
+        Wh_SetFunctionHook(vtbl[26], (void*)Hook_DrawBitmapRT,          (void**)&g_origDrawBitmapRT);
+        Wh_SetFunctionHook(vtbl[27], (void*)Hook_DrawText,              (void**)&g_origDrawText);
+        Wh_SetFunctionHook(vtbl[28], (void*)Hook_DrawTextLayout,        (void**)&g_origDrawTextLayout);
+        Wh_SetFunctionHook(vtbl[47], (void*)Hook_Clear,                 (void**)&g_origClear);
+        Wh_SetFunctionHook(vtbl[48], (void*)Hook_BeginDraw,             (void**)&g_origBeginDraw);
+        Wh_SetFunctionHook(vtbl[49], (void*)Hook_EndDraw,               (void**)&g_origEndDraw);
+        needApply = true;
+    }
+    if (isDeviceContext && !g_d2dDcExtraHooked.exchange(true)) {
+        Wh_SetFunctionHook(vtbl[57], (void*)Hook_CreateBitmapDC,        (void**)&g_origCreateBitmapDC);
+        Wh_SetFunctionHook(vtbl[58], (void*)Hook_CreateBitmapFromWicDC, (void**)&g_origCreateBitmapFromWicDC);
+        Wh_SetFunctionHook(vtbl[83], (void*)Hook_DrawImageDC,           (void**)&g_origDrawImageDC);
+        Wh_SetFunctionHook(vtbl[85], (void*)Hook_DrawBitmapDC,          (void**)&g_origDrawBitmapDC);
+        needApply = true;
+    }
+    if (needApply && applyNow) Wh_ApplyHookOperations();
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateDxgiSurfaceRT(
+    ID2D1Factory* self, IDXGISurface* surf, const D2D1_RENDER_TARGET_PROPERTIES* props, ID2D1RenderTarget** rt)
+{
+    HRESULT hr = g_origCreateDxgiRT(self, surf, props, rt);
+    if (SUCCEEDED(hr) && rt && *rt) HookRenderTargetVtable(*rt, false, true);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateDeviceContext(
+    ID2D1Device* self, D2D1_DEVICE_CONTEXT_OPTIONS opts, ID2D1DeviceContext** dc)
+{
+    HRESULT hr = g_origCreateDeviceContext(self, opts, dc);
+    if (SUCCEEDED(hr) && dc && *dc) HookRenderTargetVtable(*dc, true, true);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateDevice(
+    ID2D1Factory1* self, IDXGIDevice* dxgiDev, ID2D1Device** d2dDev)
+{
+    HRESULT hr = g_origCreateDevice(self, dxgiDev, d2dDev);
+    if (SUCCEEDED(hr) && d2dDev && *d2dDev && !g_d2dDeviceHooked.exchange(true)) {
+        void** vtbl = *(void***)(*d2dDev);
+        Wh_SetFunctionHook(vtbl[4], (void*)Hook_CreateDeviceContext, (void**)&g_origCreateDeviceContext);
+        Wh_ApplyHookOperations();
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_DWriteCreateFactory(DWRITE_FACTORY_TYPE type, REFIID iid, IUnknown** factory) {
+    HRESULT hr = g_origDWriteCreateFactory(type, iid, factory);
+    if (SUCCEEDED(hr) && factory && *factory) {
+        g_dwriteFactory = (IDWriteFactory*)(*factory);
+        if (!g_dwVtableHooked.exchange(true)) {
+            void** vtbl = *(void***)(*factory);
+            Wh_SetFunctionHook(vtbl[15], (void*)Hook_CreateTextFormat, (void**)&g_origCreateTextFormat);
+            Wh_SetFunctionHook(vtbl[18], (void*)Hook_CreateTextLayout, (void**)&g_origCreateTextLayout);
+            Wh_ApplyHookOperations();
+        }
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_D2D1CreateFactory(D2D1_FACTORY_TYPE type, REFIID iid, const D2D1_FACTORY_OPTIONS* opts, void** factory) {
+    HRESULT hr = g_origD2D1CreateFactory(type, iid, opts, factory);
+    if (SUCCEEDED(hr) && factory && *factory) {
+        if (!g_d2dFactoryHooked.exchange(true)) {
+            void** vtbl = *(void***)(*factory);
+            Wh_SetFunctionHook(vtbl[15], (void*)Hook_CreateDxgiSurfaceRT, (void**)&g_origCreateDxgiRT);
+            ID2D1Factory1* f1 = nullptr;
+            if (SUCCEEDED(((IUnknown*)(*factory))->QueryInterface(__uuidof(ID2D1Factory1), (void**)&f1)) && f1) {
+                void** vtbl1 = *(void***)f1;
+                Wh_SetFunctionHook(vtbl1[17], (void*)Hook_CreateDevice, (void**)&g_origCreateDevice);
+                f1->Release();
+            }
+            Wh_ApplyHookOperations();
+        }
+    }
+    return hr;
+}
+
+static void ProbeD2D1DeviceContextVtable() {
+    ID2D1Factory1* f1 = nullptr;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), nullptr, (void**)&f1)) || !f1) return;
+
+    ID3D11Device* d3dDev = nullptr;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &d3dDev, &fl, nullptr);
+    if (FAILED(hr) || !d3dDev) {
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &d3dDev, &fl, nullptr);
+    }
+    if (SUCCEEDED(hr) && d3dDev) {
+        IDXGIDevice* dxgiDev = nullptr;
+        if (SUCCEEDED(d3dDev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDev)) && dxgiDev) {
+            ID2D1Device* d2dDev = nullptr;
+            if (SUCCEEDED(f1->CreateDevice(dxgiDev, &d2dDev)) && d2dDev) {
+                ID2D1DeviceContext* dc = nullptr;
+                if (SUCCEEDED(d2dDev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)) && dc) {
+                    HookRenderTargetVtable(dc, true, false);
+                    dc->Release();
+                }
+                d2dDev->Release();
+            }
+            dxgiDev->Release();
+        }
+        d3dDev->Release();
+    }
+    f1->Release();
+}
+
+// ============================================================================
+// WINDHAWK LIFECYCLE
+// ============================================================================
+BOOL Wh_ModInit() {
+    if (IsCurrentProcessName(L"explorer.exe")) {
+        g_isExplorer = true;
+        return InitExplorerTrayBridge();
+    }
+
+    const wchar_t* cmd = GetCommandLineW();
+    if (cmd && wcsstr(cmd, L"--garde") != nullptr) return FALSE;
+
+    LoadSettings();
+    OpenOrCreateTrayBridge(false);
+    DebugLog("Glass Dock Enhancements v3.2.0 initialized");
+
+    IUnknown* tmpDw = nullptr;
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &tmpDw)) && tmpDw) {
+        g_dwriteFactory = (IDWriteFactory*)tmpDw;
+        if (!g_dwVtableHooked.exchange(true)) {
+            void** vtbl = *(void***)tmpDw;
+            Wh_SetFunctionHook(vtbl[15], (void*)Hook_CreateTextFormat, (void**)&g_origCreateTextFormat);
+            Wh_SetFunctionHook(vtbl[18], (void*)Hook_CreateTextLayout, (void**)&g_origCreateTextLayout);
+        }
+    }
+    ProbeD2D1DeviceContextVtable();
+
+    Wh_SetFunctionHook((void*)DWriteCreateFactory, (void*)Hook_DWriteCreateFactory, (void**)&g_origDWriteCreateFactory);
+    FnD2D1CreateFactory pD2DCreate = &D2D1CreateFactory;
+    Wh_SetFunctionHook((void*)pD2DCreate, (void*)Hook_D2D1CreateFactory, (void**)&g_origD2D1CreateFactory);
+    Wh_SetFunctionHook((void*)SetWindowPos, (void*)Hook_SetWindowPos, (void**)&g_origSetWindowPos);
+    Wh_SetFunctionHook((void*)SetWindowsHookExW, (void*)Hook_SetWindowsHookExW, (void**)&g_origSetWindowsHookExW);
+    ResolveExistingGdMouseProc();
+
+    g_smtcStop.store(false);
+    g_smtcThread = CreateThread(nullptr, 0, SmtcLyricsWorkerThread, nullptr, 0, nullptr);
+    g_mouseThread = CreateThread(nullptr, 0, MouseHookThreadProc, nullptr, 0, &g_mouseThreadId);
+    Wh_Log(L"Glass Dock Enhancements v3.0.0 initialized!");
+    return TRUE;
+}
+
+void Wh_ModUninit() {
+    if (g_isExplorer) {
+        if (g_expRefreshThread) {
+            WaitForSingleObject(g_expRefreshThread, 1000);
+            CloseHandle(g_expRefreshThread);
+            g_expRefreshThread = nullptr;
+        }
+        CloseTrayBridge();
+        return;
+    }
+
+    g_smtcStop.store(true);
+    if (g_smtcThread) {
+        WaitForSingleObject(g_smtcThread, 1500);
+        CloseHandle(g_smtcThread);
+        g_smtcThread = nullptr;
+    }
+    if (g_mouseThread) {
+        PostThreadMessageW(g_mouseThreadId, WM_QUIT, 0, 0);
+        WaitForSingleObject(g_mouseThread, 1500);
+        CloseHandle(g_mouseThread);
+        g_mouseThread = nullptr;
+    }
+    RestoreDockPositionImmediately();
+    CloseTrayBridge();
+    std::lock_guard<std::mutex> lk(g_gfxMtx);
+    for (auto& kv : g_frames) {
+        if (kv.second.localCoverBmp) {
+            kv.second.localCoverBmp->Release();
+            kv.second.localCoverBmp = nullptr;
+        }
+        ReleaseGlyphList(kv.second.arabicGlyphs);
+    }
+    g_frames.clear();
+    ClearLayoutsLocked();
+    g_bmpPalettes.clear();
+    g_latestCover.bgra.clear();
+}
+
+void Wh_ModSettingsChanged() {
+    if (!g_isExplorer) LoadSettings();
+}
