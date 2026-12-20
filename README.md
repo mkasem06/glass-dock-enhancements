@@ -1,6 +1,6 @@
 # Glass Dock Enhancements (Windhawk Mod)
 
-A [Windhawk](https://windhawk.net/) mod that directly enhances the original **[Glass Dock](https://github.com/Nixouuu/glass-dock)** (`Glass Dock.exe`) on Windows 11 with a reworked Apple Music–style split-screen Music Scene, multi-source synced lyrics with native Arabic RTL support, smooth dock auto-hide, scroll-on-dock volume, and built-in bug fixes.
+A [Windhawk](https://windhawk.net/) mod that directly enhances the original **[Glass Dock](https://github.com/Nixouuu/glass-dock)** (`Glass Dock.exe` v2.0.2+) on Windows 11 with a reworked Apple Music–style split-screen Music Scene, multi-source synced lyrics with native Arabic RTL support, smooth dock auto-hide, scroll-on-dock volume, built-in analytics blocking, and tray/elevated-app fixes.
 
 ## Features
 
@@ -15,11 +15,11 @@ A [Windhawk](https://windhawk.net/) mod that directly enhances the original **[G
 - **Auto-hide dock during Music Scene:** Smoothly glides the dock off the bottom edge while the Music Scene is open and slides it back up when hovering the bottom edge (just like a fullscreen app).
 - **Scroll-on-dock volume:** Scroll over Glass Dock to adjust system volume (with native Windows Volume OSD) and middle-click to mute/unmute.
 
-### Always-On Built-In Bug Fixes
-- **Background apps `^` chevron fix:** Renders a crisp upward chevron inside Glass Dock's blank Background apps button next to the keyboard language indicator.
-- **Second-click dismiss:** Clicking the `^` chevron while Background apps is open cleanly closes the popup.
+### Always-On Built-In Privacy & Usability Improvements
+- **Analytics & telemetry blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` before any DNS or TCP packet leaves your PC, and automatically creates Glass Dock's native `pas-de-stats.txt` opt-out flag.
+- **Background apps second-click dismiss:** Clicking the Background apps arrow while the popup is open cleanly closes it *(uses Glass Dock 2.0.2's native fixed arrow icon)*.
 - **Native right-click tray context menus:** Right-clicking any app in Background apps opens its real Windows system tray context menu (Settings, Quit, etc.) via an `explorer.exe` `SHELLTRAYDATA` bridge.
-- **Elevated-app stuck dock fix:** Keeps Glass Dock responsive and auto-hiding over Administrator windows (such as Windhawk and Task Manager).
+- **Elevated-app stuck dock fix:** Dynamic `.text` pattern-resolved `WH_MOUSE_LL` forwarding keeps Glass Dock auto-hiding and re-revealing cleanly on bottom-edge hover over Administrator windows (such as Windhawk and Task Manager) across Glass Dock updates.
 
 ## Installation
 
@@ -27,11 +27,11 @@ A [Windhawk](https://windhawk.net/) mod that directly enhances the original **[G
 2. Open Windhawk and click **Create a new mod** (bottom-right).
 3. Copy the entire contents of [`glass-dock-enhancements.wh.cpp`](./glass-dock-enhancements.wh.cpp) and paste it into the editor (`Ctrl+A`, `Ctrl+V`).
 4. Click **Compile mod**, then **Exit editing mode**.
-5. Open the mod's **Settings** tab to customize the Music Scene, auto-hide, scroll volume, lyrics font/size/offset, and clock font/weight/size.
+5. Open the mod's **Settings** tab to customize the Music Scene, dock auto-hide, scroll volume, lyrics font/size/offset, and clock font/weight/size.
 
 ## Requirements
 - Windows 10 / 11
-- [Glass Dock](https://github.com/Nixouuu/glass-dock) (`Glass Dock.exe`)
+- [Glass Dock](https://github.com/Nixouuu/glass-dock) (`Glass Dock.exe` v2.0.2+)
 - [Windhawk](https://windhawk.net/)
 
 ## License

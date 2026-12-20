@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              glass-dock-enhancements
 // @name            Glass Dock Enhancements
-// @description     Reworked Apple Music split-screen Music Scene (single-pass cover backdrop, left rounded-square art, right animated multi-source lyrics), Background apps chevron/toggle/native right-click menus, scroll volume, and elevated-app dock fix
-// @version         3.2.0
+// @description     Reworked Apple Music split-screen Music Scene (single-pass cover backdrop, left rounded-square art, right animated multi-source lyrics, compact clock, dock auto-hide), Background apps toggle & native right-click menus, scroll volume, elevated-app dock fix, and built-in analytics blocking
+// @version         3.4.0
 // @author          mkasem06
 // @github          https://github.com/mkasem06/glass-dock-enhancements
 // @include         Glass Dock.exe
@@ -12,17 +12,18 @@
 
 // ==WindhawkModReadme==
 /*
-# Glass Dock Enhancements v3.1.0
+# Glass Dock Enhancements v3.4.0 (Updated for Glass Dock 2.0.2+)
 
-Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in bug fixes and a reworked Music Scene:
+Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in privacy & usability improvements and a reworked Music Scene:
 
-### Always-On Built-In Fixes
-- **Background apps icon & menus:** Restores the missing `^` chevron next to `EN`, lets clicking `^` again close the list, and enables native Windows right-click tray menus (Quit, Settings, etc.).
-- **Elevated apps stuck dock fix:** Keeps Glass Dock responsive and auto-hiding over Administrator apps (Windhawk, Task Manager).
-- **Arabic RTL shaping:** Native DirectWrite RTL alignment for Arabic lyrics.
+### Always-On Built-In Improvements
+- **Analytics & telemetry blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` before any DNS/TCP packet leaves your PC, and automatically sets Glass Dock's native `pas-de-stats.txt` opt-out flag.
+- **Background apps toggle & native right-click menus:** Clicking the Background apps arrow again dismisses the list cleanly, and right-clicking any background app opens its real Windows system tray context menu (Settings, Quit, etc.). *(Uses Glass Dock 2.0.2's native fixed arrow icon — no duplicate chevron drawn.)*
+- **Elevated apps stuck dock fix:** Dynamic pattern-resolved `WH_MOUSE_LL` forwarding keeps Glass Dock responsive and auto-hiding over Administrator windows (Windhawk, Task Manager) across Glass Dock updates.
 
 ### Customizable Features
 - **Apple Music Split-Screen Music Scene:** Single-pass dynamic cover-color backdrop (zero stacked layers), left rounded-square high-res cover art, compact un-squished clock matching the Date font, and a wide right column with 60fps animated synced lyrics (**LyricsPlus / Apple Music / Deezer -> LRCLIB -> NetEase**, cached locally for **0 KB** on replay).
+- **Auto-Hide Dock During Music Scene:** Smoothly slides the dock off-screen during Music Scene and glides it back up on bottom-edge hover.
 - **Scroll-on-Dock Volume:** Scroll over Glass Dock to adjust volume (native Windows OSD), middle-click to mute.
 */
 // ==/WindhawkModReadme==
@@ -441,13 +442,13 @@ static void LoadSettings() {
     s.middleClickMute = Wh_GetIntSetting(L"middleClickMute") != 0;
     s.autoHideDockInMusicScene = Wh_GetIntSetting(L"autoHideDockInMusicScene") != 0;
 
-    // Built-in bug fixes — always enabled without cluttering Windhawk Settings
-    s.fixBackgroundAppsIcon = true;
+    // Built-in enhancements (Glass Dock 2.0.2 natively fixed the chevron icon and RTL fallback)
+    s.fixBackgroundAppsIcon = false;
     s.trayChevronOffsetX = 38.0f;
     s.toggleBgAppsOnSecondClick = true;
     s.nativeTrayContextMenu = true;
     s.fixElevatedAppStuck = true;
-    s.fixArabicLyrics = true;
+    s.fixArabicLyrics = false;
     s.customClockFont = true;
     s.clockStretch = DWRITE_FONT_STRETCH_NORMAL;
 
@@ -741,13 +742,78 @@ static int64_t ComputeInterpolatedPositionMs(const LiveLyricsState& st, int offs
     return pos;
 }
 
+// ============================================================================
+// PRIVACY: BLOCK GLASS DOCK ANALYTICS / TELEMETRY (Aptabase + pas-de-stats.txt)
+// ============================================================================
+using FnWinHttpConnect = HINTERNET(WINAPI*)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
+static FnWinHttpConnect g_origWinHttpConnect = nullptr;
+
+static bool IsBlockedTelemetryHost(LPCWSTR serverName) {
+    if (!serverName || !serverName[0]) return false;
+    std::wstring h;
+    for (const wchar_t* p = serverName; *p; ++p) h.push_back((wchar_t)towlower(*p));
+    static const wchar_t* kBlocked[] = {
+        L"aptabase.com",
+        L"sentry.io",
+        L"posthog.com",
+        L"plausible.io",
+        L"mixpanel.com",
+        L"amplitude.com",
+        L"google-analytics.com",
+        L"analytics.google.com",
+        L"telemetry."
+    };
+    for (const wchar_t* b : kBlocked) {
+        if (h.find(b) != std::wstring::npos) return true;
+    }
+    return false;
+}
+
+static HINTERNET WINAPI Hook_WinHttpConnect(HINTERNET hSession, LPCWSTR pswzServerName, INTERNET_PORT nServerPort, DWORD dwReserved) {
+    if (IsBlockedTelemetryHost(pswzServerName)) {
+        DebugLog("Blocked telemetry connection to '%ls'", pswzServerName);
+        SetLastError(ERROR_WINHTTP_CANNOT_CONNECT);
+        return nullptr;
+    }
+    return g_origWinHttpConnect(hSession, pswzServerName, nServerPort, dwReserved);
+}
+
+static void EnsureAnalyticsOptOutFlag() {
+    auto touchFile = [](const std::wstring& path) {
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+        HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hf != INVALID_HANDLE_VALUE) {
+            const char msg[] = "1\n";
+            DWORD written = 0;
+            WriteFile(hf, msg, sizeof(msg) - 1, &written, nullptr);
+            CloseHandle(hf);
+        }
+    };
+    wchar_t appData[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
+        std::wstring dir = std::wstring(appData) + L"\\glass-dock";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        touchFile(dir + L"\\pas-de-stats.txt");
+    }
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        wchar_t* slash = wcsrchr(exePath, L'\\');
+        if (slash) {
+            *(slash + 1) = L'\0';
+            touchFile(std::wstring(exePath) + L"pas-de-stats.txt");
+        }
+    }
+}
+
 static std::string WinHttpGetString(const wchar_t* host, const wchar_t* pathAndQuery, bool useHttps = true) {
     std::string result;
-    HINTERNET hSess = WinHttpOpen(L"GlassDockEnhancements/3.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET hSess = WinHttpOpen(L"GlassDockEnhancements/3.4", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSess) return result;
     WinHttpSetTimeouts(hSess, 4000, 5000, 5000, 6000);
 
-    HINTERNET hConn = WinHttpConnect(hSess, host, useHttps ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
+    HINTERNET hConn = (g_origWinHttpConnect ? g_origWinHttpConnect : WinHttpConnect)(
+        hSess, host, useHttps ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
     if (hConn) {
         HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", pathAndQuery, nullptr, WINHTTP_NO_REFERER,
             WINHTTP_DEFAULT_ACCEPT_TYPES, useHttps ? WINHTTP_FLAG_SECURE : 0);
@@ -1729,21 +1795,41 @@ static void ResolveExistingGdMouseProc() {
 #ifdef _WIN64
     const uint8_t* base = (const uint8_t*)GetModuleHandleW(nullptr);
     if (!base) return;
-    const uint8_t* site = base + 0x0e247;
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(site, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
-        (mbi.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_READONLY | PAGE_READWRITE))) {
-        if (site[0] == 0x48 && site[1] == 0x8D && site[2] == 0x15 &&
-            site[7] == 0xB9 && site[8] == 0x0E && site[9] == 0x00 && site[10] == 0x00 && site[11] == 0x00) {
-            int32_t disp = 0;
-            memcpy(&disp, site + 3, 4);
-            const uint8_t* fn = (site + 7) + disp;
-            MEMORY_BASIC_INFORMATION mbi2{};
-            if (VirtualQuery(fn, &mbi2, sizeof(mbi2)) && mbi2.State == MEM_COMMIT &&
-                fn[0] == 0x56 && fn[1] == 0x57 && fn[2] == 0x53) {
-                g_gdMouseHookProc.store((HOOKPROC)fn);
+    // Dynamically locate Glass Dock's WH_MOUSE_LL registration across versions (v2.0.1, v2.0.2+):
+    //   48 8D 15 <disp32>          ; lea rdx, [rip + callback]
+    //   B9 0E 00 00 00             ; mov ecx, WH_MOUSE_LL (14)
+    //   45 31 C0 45 31 C9 FF 15    ; xor r8d,r8d; xor r9d,r9d; call [SetWindowsHookExW]
+    const auto* dos = (const IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    const auto* nt = (const IMAGE_NT_HEADERS64*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    const auto* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD s = 0; s < nt->FileHeader.NumberOfSections; s++, sec++) {
+        if (memcmp(sec->Name, ".text", 5) != 0) continue;
+        const uint8_t* start = base + sec->VirtualAddress;
+        size_t scanLen = std::min<size_t>(sec->Misc.VirtualSize, 0x280000);
+        if (scanLen < 24) break;
+        for (size_t i = 0; i + 20 < scanLen; i++) {
+            if (start[i] == 0x48 && start[i+1] == 0x8D && start[i+2] == 0x15 &&
+                start[i+7] == 0xB9 && start[i+8] == 0x0E && start[i+9] == 0x00 && start[i+10] == 0x00 && start[i+11] == 0x00 &&
+                start[i+12] == 0x45 && start[i+13] == 0x31 && start[i+14] == 0xC0 &&
+                start[i+15] == 0x45 && start[i+16] == 0x31 && start[i+17] == 0xC9 &&
+                start[i+18] == 0xFF && start[i+19] == 0x15)
+            {
+                int32_t disp = 0;
+                memcpy(&disp, start + i + 3, 4);
+                const uint8_t* fn = (start + i + 7) + disp;
+                MEMORY_BASIC_INFORMATION mbi{};
+                if (VirtualQuery(fn, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
+                    (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)))
+                {
+                    g_gdMouseHookProc.store((HOOKPROC)fn);
+                    DebugLog("Resolved Glass Dock WH_MOUSE_LL callback at RVA 0x%llX", (unsigned long long)(fn - base));
+                    return;
+                }
             }
         }
+        break;
     }
 #endif
 }
@@ -1768,8 +1854,16 @@ static void CheckElevatedAppDockStuck() {
         return;
     }
 
+    HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi) };
+    int screenBot = GetMonitorInfoW(hm, &mi) ? mi.rcMonitor.bottom : GetSystemMetrics(SM_CYSCREEN);
+    bool atBottomEdge = (pt.y >= screenBot - 16);
+    if (pt.y >= screenBot - 110) {
+        s_sentLeaveOnce = false; // Always reset even while hDock is hidden so bottom-edge hover reveals it!
+    }
+
     bool moved = (pt.x != s_lastPt.x || pt.y != s_lastPt.y);
-    if (!moved && s_sentLeaveOnce) return;
+    if (!moved && !atBottomEdge && s_sentLeaveOnce) return;
     s_lastPt = pt;
 
     HOOKPROC gdProc = g_gdMouseHookProc.load();
@@ -1787,8 +1881,6 @@ static void CheckElevatedAppDockStuck() {
             s_sentLeaveOnce = true;
             PostMessageW(hDock, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
             PostMessageW(hDock, WM_MOUSELEAVE, 0, 0);
-        } else if (pt.y >= dr.bottom - 110) {
-            s_sentLeaveOnce = false;
         }
     }
 }
@@ -1894,7 +1986,7 @@ static DWORD WINAPI MouseHookThreadProc(LPVOID) {
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_TIMER && msg.hwnd == nullptr) {
             UpdateMusicSceneDockAutoHide();
-            if (++elevTick >= 3) {
+            if (++elevTick >= 2) {
                 elevTick = 0;
                 CheckElevatedAppDockStuck();
             }
@@ -2043,18 +2135,6 @@ struct LayoutMeta {
     float fontSize = 14.0f;
 };
 
-struct BufferedGlyph {
-    float x, y;
-    float charW;
-    std::wstring text;
-    IDWriteTextFormat* format;
-    float fontSize;
-    D2D1_COLOR_F color;
-    D2D1_DRAW_TEXT_OPTIONS opts;
-    bool isOutline;
-    uint32_t seq;
-};
-
 struct RectCandidate { D2D1_RECT_F rect; };
 struct PopupTextItem { std::wstring text; float yTop; float yBottom; };
 
@@ -2085,9 +2165,6 @@ struct FrameState {
     bool isBgAppsPopup = false;
     std::vector<PopupTextItem> popupItems;
 
-    std::vector<BufferedGlyph> arabicGlyphs;
-    uint32_t glyphSeq = 0;
-
     bool sceneRevampDrawnThisFrame = false;
     bool capturedSceneClock = false;
     float clockDateBottomY = 0.0f;
@@ -2109,13 +2186,6 @@ static GlobalCoverCache g_latestCover;
 static std::unordered_map<IDWriteTextLayout*, LayoutMeta> g_layouts;
 static std::unordered_map<ID2D1Bitmap*, BitmapPalette> g_bmpPalettes;
 static std::unordered_map<ID2D1RenderTarget*, FrameState> g_frames;
-
-static void ReleaseGlyphList(std::vector<BufferedGlyph>& vec) {
-    for (auto& g : vec) {
-        if (g.format) { g.format->Release(); g.format = nullptr; }
-    }
-    vec.clear();
-}
 
 static void ClearLayoutsLocked() {
     for (auto& kv : g_layouts) {
@@ -2833,11 +2903,6 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateTextLayout(
     HRESULT hr = g_origCreateTextLayout(self, str, len, fmt, maxW, maxH, layout);
     if (SUCCEEDED(hr) && layout && *layout && str && len > 0) {
         std::wstring text(str, len);
-        Settings cfg = GetSettingsCopy();
-        if ((cfg.fixArabicLyrics || cfg.musicSceneRevamp) && len >= 2 && ContainsArabic(text)) {
-            (*layout)->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
-        }
-
         std::lock_guard<std::mutex> lk(g_gfxMtx);
         if (g_layouts.size() > 2048) ClearLayoutsLocked();
         auto old = g_layouts.find(*layout);
@@ -2850,17 +2915,13 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateTextLayout(
 }
 
 // ============================================================================
-// RENDER PASS OVERLAYS (Background Apps Chevron + Fallback Arabic RTL Lyrics)
+// TRACK BACKGROUND APPS BUTTON POSITION (for second-click dismiss; native icon kept)
 // ============================================================================
-static void DrawBackgroundAppsChevronFix(ID2D1RenderTarget* rt, const FrameState& fs, const Settings& cfg) {
+static void TrackBackgroundAppsChevronPos(ID2D1RenderTarget* rt, const FrameState& fs, const Settings& cfg) {
     if (!fs.hasLangCode) return;
-
-    ID2D1Factory* rtFactory = nullptr;
-    rt->GetFactory(&rtFactory);
 
     float cx = fs.langX - cfg.trayChevronOffsetX;
     float cy = fs.langY;
-    float tileH = 34.0f;
 
     float bestDist = 1e9f;
     for (const auto& rc : fs.squareTiles) {
@@ -2872,7 +2933,6 @@ static void DrawBackgroundAppsChevronFix(ID2D1RenderTarget* rt, const FrameState
             bestDist = dx;
             cx = tcx;
             cy = tcy;
-            tileH = rc.rect.bottom - rc.rect.top;
         }
     }
 
@@ -2890,132 +2950,6 @@ static void DrawBackgroundAppsChevronFix(ID2D1RenderTarget* rt, const FrameState
             g_lastChevronTick = GetTickCount64();
         }
     }
-
-    if (!cfg.fixBackgroundAppsIcon) {
-        if (rtFactory) rtFactory->Release();
-        return;
-    }
-
-    D2D1_MATRIX_3X2_F savedXform;
-    rt->GetTransform(&savedXform);
-    rt->SetTransform(D2D1::Matrix3x2F::Identity());
-
-    float cw = std::clamp(tileH * 0.175f, 5.2f, 8.5f);
-    float ch = std::clamp(tileH * 0.10f, 3.0f, 5.0f);
-
-    ID2D1SolidColorBrush* brush = nullptr;
-    D2D1_COLOR_F col = fs.langColor;
-    col.a = 0.94f;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(col, &brush)) && brush) {
-        ID2D1StrokeStyle* stroke = nullptr;
-        if (rtFactory) {
-            D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
-                D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-            rtFactory->CreateStrokeStyle(sp, nullptr, 0, &stroke);
-        }
-        float w = std::clamp(tileH * 0.06f, 1.9f, 2.6f);
-        rt->DrawLine(D2D1::Point2F(cx - cw, cy + ch * 0.55f), D2D1::Point2F(cx, cy - ch * 0.85f), brush, w, stroke);
-        rt->DrawLine(D2D1::Point2F(cx, cy - ch * 0.85f), D2D1::Point2F(cx + cw, cy + ch * 0.55f), brush, w, stroke);
-        if (stroke) stroke->Release();
-        brush->Release();
-    }
-
-    rt->SetTransform(savedXform);
-    if (rtFactory) rtFactory->Release();
-}
-
-static void FlushReconstructedArabicLyrics(ID2D1RenderTarget* rt, const std::vector<BufferedGlyph>& glyphs) {
-    if (glyphs.empty() || !g_dwriteFactory) return;
-
-    struct Row {
-        float avgY;
-        IDWriteTextFormat* fmt;
-        float fontSize;
-        D2D1_COLOR_F fillColor;
-        D2D1_COLOR_F outlineColor;
-        bool hasOutline;
-        D2D1_DRAW_TEXT_OPTIONS opts;
-        std::vector<const BufferedGlyph*> fgChars;
-    };
-
-    std::vector<Row> rows;
-    for (const auto& g : glyphs) {
-        Row* target = nullptr;
-        for (auto& r : rows) {
-            if (std::fabs(r.avgY - g.y) <= std::max(28.0f, r.fontSize * 0.65f)) { target = &r; break; }
-        }
-        if (!target) {
-            Row nr{};
-            nr.avgY = g.y; nr.fmt = g.format; nr.fontSize = g.fontSize;
-            nr.fillColor = g.isOutline ? D2D1::ColorF(1, 1, 1, g.color.a) : g.color;
-            nr.outlineColor = g.isOutline ? g.color : D2D1::ColorF(0.18f, 0.10f, 0.14f, 0.88f);
-            nr.hasOutline = g.isOutline; nr.opts = g.opts;
-            if (!g.isOutline) nr.fgChars.push_back(&g);
-            rows.push_back(std::move(nr));
-        } else {
-            if (g.isOutline) { target->outlineColor = g.color; target->hasOutline = true; }
-            else {
-                bool dup = false;
-                for (const auto* ex : target->fgChars) {
-                    if (ex->text == g.text && std::fabs(ex->x - g.x) <= 10.0f) { dup = true; break; }
-                }
-                if (!dup) {
-                    target->fgChars.push_back(&g);
-                    target->fillColor = g.color;
-                    target->avgY = (target->avgY * (target->fgChars.size() - 1) + g.y) / target->fgChars.size();
-                }
-            }
-        }
-    }
-
-    D2D1_MATRIX_3X2_F savedXform;
-    rt->GetTransform(&savedXform);
-    rt->SetTransform(D2D1::Matrix3x2F::Identity());
-
-    for (auto& r : rows) {
-        if (r.fgChars.empty() || !r.fmt) continue;
-        std::sort(r.fgChars.begin(), r.fgChars.end(), [](const BufferedGlyph* a, const BufferedGlyph* b) { return a->x < b->x; });
-        std::wstring fullLine;
-        float minX = r.fgChars.front()->x;
-        float maxX = r.fgChars.back()->x + std::max(r.fgChars.back()->charW, r.fontSize * 0.5f);
-        for (size_t i = 0; i < r.fgChars.size(); i++) {
-            if (i > 0) {
-                const BufferedGlyph* prev = r.fgChars[i - 1];
-                const BufferedGlyph* curr = r.fgChars[i];
-                float emptyGap = curr->x - (prev->x + prev->charW);
-                if (emptyGap >= r.fontSize * 0.31f && !fullLine.empty() && fullLine.back() != L' ') fullLine.push_back(L' ');
-            }
-            fullLine += r.fgChars[i]->text;
-        }
-        float spanW = std::max(520.0f, (maxX - minX) + r.fontSize * 3.5f);
-        float centerX = (minX + maxX) * 0.5f;
-        float boxLeft = centerX - spanW * 0.5f;
-
-        IDWriteTextLayout* rtlLayout = nullptr;
-        if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, fullLine.c_str(), (UINT32)fullLine.size(), r.fmt, spanW, r.fontSize * 2.2f, &rtlLayout)) && rtlLayout) {
-            rtlLayout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
-            rtlLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            rtlLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            if (r.hasOutline) {
-                ID2D1SolidColorBrush* outBrush = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(r.outlineColor, &outBrush)) && outBrush) {
-                    float rad = std::clamp(r.fontSize * 0.055f, 2.2f, 4.5f);
-                    for (int k = 0; k < 8; k++) {
-                        float ang = k * (3.14159265f / 4.0f);
-                        g_origDrawTextLayout(rt, D2D1::Point2F(boxLeft + std::cos(ang) * rad, r.avgY + std::sin(ang) * rad), rtlLayout, outBrush, r.opts);
-                    }
-                    outBrush->Release();
-                }
-            }
-            ID2D1SolidColorBrush* fillBrush = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(r.fillColor, &fillBrush)) && fillBrush) {
-                g_origDrawTextLayout(rt, D2D1::Point2F(boxLeft, r.avgY), rtlLayout, fillBrush, r.opts);
-                fillBrush->Release();
-            }
-            rtlLayout->Release();
-        }
-    }
-    rt->SetTransform(savedXform);
 }
 
 static bool InterceptTextDraw(
@@ -3076,8 +3010,8 @@ static bool InterceptTextDraw(
         }
     }
 
-    // 2. Track keyboard language ("EN", "AR", "FR", etc.) on the Dock RT!
-    if ((cfg.fixBackgroundAppsIcon || cfg.toggleBgAppsOnSecondClick) && effSize <= 24.0f && IsTwoLetterLangCode(text)) {
+    // 2. Track keyboard language ("EN", "AR", "FR", etc.) on the Dock RT so clicking Background apps again closes it
+    if (cfg.toggleBgAppsOnSecondClick && effSize <= 24.0f && IsTwoLetterLangCode(text)) {
         D2D1_COLOR_F col = ExtractBrushColor(brush);
         float centerY = (boxH > effSize * 1.25f) ? (wp.y + (boxH * scale) * 0.5f) : (wp.y + effSize * 0.55f);
         float anchorX = wp.x;
@@ -3093,27 +3027,11 @@ static bool InterceptTextDraw(
         fs.langColor = col;
     }
 
-    // 3. Fallback Arabic lyric reconstruction (only if user disables musicSceneRevamp!)
-    if (!cfg.musicSceneRevamp && cfg.fixArabicLyrics && effSize >= 24.0f && (IsArabicLyricFragment(text) || IsArabicPunctOnly(text))) {
-        D2D1_COLOR_F col = ExtractBrushColor(brush);
-        bool isOutline = ColorLuma(col) <= 0.62f;
-        if (IsArabicPunctOnly(text) && (text[0] == L'!' || text[0] == L'?')) {
-            std::lock_guard<std::mutex> lk(g_gfxMtx);
-            if (g_frames[rt].arabicGlyphs.empty()) return false;
-        }
-        if (fmt) fmt->AddRef();
-        std::lock_guard<std::mutex> lk(g_gfxMtx);
-        auto& fs = g_frames[rt];
-        fs.arabicGlyphs.push_back(BufferedGlyph{ wp.x, wp.y, effW, text, fmt, effSize, col, opts, isOutline, fs.glyphSeq++ });
-        return true;
-    }
-
     return false;
 }
 
 static void STDMETHODCALLTYPE Hook_BeginDraw(ID2D1RenderTarget* rt) {
     g_origBeginDraw(rt);
-    std::vector<BufferedGlyph> leftover;
     {
         std::lock_guard<std::mutex> lk(g_gfxMtx);
         auto& fs = g_frames[rt];
@@ -3127,10 +3045,7 @@ static void STDMETHODCALLTYPE Hook_BeginDraw(ID2D1RenderTarget* rt) {
         fs.sceneClockColorLuma = -1.0f;
         fs.squareTiles.clear();
         fs.popupItems.clear();
-        leftover.swap(fs.arabicGlyphs);
-        fs.glyphSeq = 0;
     }
-    ReleaseGlyphList(leftover);
 
     Settings cfg = GetSettingsCopy();
     if (cfg.musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
@@ -3166,26 +3081,8 @@ static void STDMETHODCALLTYPE Hook_DrawText(
         float sz = fmt->GetFontSize();
         float bw = rect->right - rect->left;
         float bh = rect->bottom - rect->top;
-        float charW = bw;
-        if (len <= 3 && sz >= 24.0f && IsArabicLyricFragment(text) && g_dwriteFactory) {
-            IDWriteTextLayout* mLay = nullptr;
-            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, str, len, fmt, 1000.0f, sz * 2.0f, &mLay)) && mLay) {
-                DWRITE_TEXT_METRICS tm{};
-                if (SUCCEEDED(mLay->GetMetrics(&tm)) && tm.width > 2.0f) charW = tm.width;
-                mLay->Release();
-            }
-        }
-        if (InterceptTextDraw(rt, text, fmt, sz, D2D1::Point2F(rect->left, rect->top), charW, bh, brush, opts)) {
+        if (InterceptTextDraw(rt, text, fmt, sz, D2D1::Point2F(rect->left, rect->top), bw, bh, brush, opts)) {
             return;
-        }
-        if (GetSettingsCopy().fixArabicLyrics && len >= 2 && ContainsArabic(text) && g_dwriteFactory) {
-            IDWriteTextLayout* rtlLayout = nullptr;
-            if (SUCCEEDED(g_origCreateTextLayout(g_dwriteFactory, str, len, fmt, std::max(1.0f, bw), std::max(1.0f, bh), &rtlLayout)) && rtlLayout) {
-                rtlLayout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
-                g_origDrawTextLayout(rt, D2D1::Point2F(rect->left, rect->top), rtlLayout, brush, opts);
-                rtlLayout->Release();
-                return;
-            }
         }
     }
     g_origDrawText(rt, str, len, fmt, rect, brush, opts, mode);
@@ -3247,7 +3144,6 @@ static void STDMETHODCALLTYPE Hook_DrawTextLayout(
 static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t1, D2D1_TAG* t2) {
     Settings cfg = GetSettingsCopy();
     FrameState fsCopy;
-    std::vector<BufferedGlyph> glyphsCopy;
     std::vector<PopupTextItem> popupItemsCopy;
     bool isBgPopup = false;
     bool drewScene = false;
@@ -3270,7 +3166,6 @@ static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t
             dateBottomY = it->second.clockDateBottomY;
             clockTextCopy = it->second.sceneClockText;
             if (isBgPopup) popupItemsCopy = it->second.popupItems;
-            glyphsCopy.swap(it->second.arabicGlyphs);
         }
     }
 
@@ -3375,14 +3270,10 @@ static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t
         DrawKineticRightColumnLyrics(rt, cfg);
     }
 
-    // 3. Dock chevron + fallback Arabic reconstruction
-    if ((cfg.fixBackgroundAppsIcon || cfg.toggleBgAppsOnSecondClick) && fsCopy.hasLangCode) {
-        DrawBackgroundAppsChevronFix(rt, fsCopy, cfg);
+    // 3. Track Background apps button position (for second-click dismiss; v2.0.2 draws the chevron natively)
+    if (cfg.toggleBgAppsOnSecondClick && fsCopy.hasLangCode) {
+        TrackBackgroundAppsChevronPos(rt, fsCopy, cfg);
     }
-    if (!cfg.musicSceneRevamp && cfg.fixArabicLyrics && !glyphsCopy.empty()) {
-        FlushReconstructedArabicLyrics(rt, glyphsCopy);
-    }
-    ReleaseGlyphList(glyphsCopy);
 
     HRESULT hr = g_origEndDraw(rt, t1, t2);
     if (FAILED(hr) && hr == (HRESULT)D2DERR_RECREATE_TARGET) {
@@ -3390,7 +3281,6 @@ static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t
         auto it = g_frames.find(rt);
         if (it != g_frames.end()) {
             if (it->second.localCoverBmp) it->second.localCoverBmp->Release();
-            ReleaseGlyphList(it->second.arabicGlyphs);
             g_frames.erase(it);
         }
     }
@@ -3525,8 +3415,9 @@ BOOL Wh_ModInit() {
     if (cmd && wcsstr(cmd, L"--garde") != nullptr) return FALSE;
 
     LoadSettings();
+    EnsureAnalyticsOptOutFlag();
     OpenOrCreateTrayBridge(false);
-    DebugLog("Glass Dock Enhancements v3.2.0 initialized");
+    DebugLog("Glass Dock Enhancements v3.4.0 initialized");
 
     IUnknown* tmpDw = nullptr;
     if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &tmpDw)) && tmpDw) {
@@ -3544,12 +3435,13 @@ BOOL Wh_ModInit() {
     Wh_SetFunctionHook((void*)pD2DCreate, (void*)Hook_D2D1CreateFactory, (void**)&g_origD2D1CreateFactory);
     Wh_SetFunctionHook((void*)SetWindowPos, (void*)Hook_SetWindowPos, (void**)&g_origSetWindowPos);
     Wh_SetFunctionHook((void*)SetWindowsHookExW, (void*)Hook_SetWindowsHookExW, (void**)&g_origSetWindowsHookExW);
+    Wh_SetFunctionHook((void*)WinHttpConnect, (void*)Hook_WinHttpConnect, (void**)&g_origWinHttpConnect);
     ResolveExistingGdMouseProc();
 
     g_smtcStop.store(false);
     g_smtcThread = CreateThread(nullptr, 0, SmtcLyricsWorkerThread, nullptr, 0, nullptr);
     g_mouseThread = CreateThread(nullptr, 0, MouseHookThreadProc, nullptr, 0, &g_mouseThreadId);
-    Wh_Log(L"Glass Dock Enhancements v3.0.0 initialized!");
+    Wh_Log(L"Glass Dock Enhancements v3.4.0 initialized!");
     return TRUE;
 }
 
@@ -3584,7 +3476,6 @@ void Wh_ModUninit() {
             kv.second.localCoverBmp->Release();
             kv.second.localCoverBmp = nullptr;
         }
-        ReleaseGlyphList(kv.second.arabicGlyphs);
     }
     g_frames.clear();
     ClearLayoutsLocked();
