@@ -2,7 +2,7 @@
 // @id              glass-dock-enhancements
 // @name            Glass Dock Enhancements
 // @description     Reworked Apple Music split-screen Music Scene (single-pass cover backdrop, left rounded-square art, right animated multi-source lyrics, compact clock, dock auto-hide), Background apps toggle & native right-click menus, scroll volume, elevated-app dock fix, and built-in analytics blocking
-// @version         3.4.0
+// @version         3.6.0
 // @author          mkasem06
 // @github          https://github.com/mkasem06/glass-dock-enhancements
 // @include         Glass Dock.exe
@@ -12,19 +12,17 @@
 
 // ==WindhawkModReadme==
 /*
-# Glass Dock Enhancements v3.4.0 (Updated for Glass Dock 2.0.2+)
+# Glass Dock Enhancements v3.5.0 (Glass Dock 2.0.2+)
 
-Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in privacy & usability improvements and a reworked Music Scene:
+Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with every feature and fix individually toggleable in **Settings**:
 
-### Always-On Built-In Improvements
-- **Analytics & telemetry blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` before any DNS/TCP packet leaves your PC, and automatically sets Glass Dock's native `pas-de-stats.txt` opt-out flag.
-- **Background apps toggle & native right-click menus:** Clicking the Background apps arrow again dismisses the list cleanly, and right-clicking any background app opens its real Windows system tray context menu (Settings, Quit, etc.). *(Uses Glass Dock 2.0.2's native fixed arrow icon — no duplicate chevron drawn.)*
-- **Elevated apps stuck dock fix:** Dynamic pattern-resolved `WH_MOUSE_LL` forwarding keeps Glass Dock responsive and auto-hiding over Administrator windows (Windhawk, Task Manager) across Glass Dock updates.
-
-### Customizable Features
-- **Apple Music Split-Screen Music Scene:** Single-pass dynamic cover-color backdrop (zero stacked layers), left rounded-square high-res cover art, compact un-squished clock matching the Date font, and a wide right column with 60fps animated synced lyrics (**LyricsPlus / Apple Music / Deezer -> LRCLIB -> NetEase**, cached locally for **0 KB** on replay).
+- **Apple Music Split-Screen Music Scene & Synced Lyrics:** Single-pass dynamic cover-color backdrop (zero stacked layers), left rounded-square high-res SMTC cover art, and a wide right column with 60fps animated synced lyrics (**LyricsPlus / Apple Music / Deezer -> LRCLIB -> NetEase**, cached locally for **0 KB** on replay).
+- **Compact Un-Squished Clock:** Replaces Glass Dock's oversized horizontally squished `Bahnschrift` clock with a clean clock matching the Date font (`Segoe UI` Bold by default), customizable in font, weight, width, and size.
 - **Auto-Hide Dock During Music Scene:** Smoothly slides the dock off-screen during Music Scene and glides it back up on bottom-edge hover.
-- **Scroll-on-Dock Volume:** Scroll over Glass Dock to adjust volume (native Windows OSD), middle-click to mute.
+- **Scroll-on-Dock Volume & Hide Default Windows Volume OSD:** Scroll over Glass Dock to adjust system volume, middle-click to mute, and optionally hide Windows 11's duplicate default Volume OSD (`Hardware Confirmator`) so only Glass Dock's Dynamic Island volume slider appears.
+- **Background Apps Fixes:** Click the Background apps arrow again to close the popup, and right-click any background app for its native Windows system tray context menu (Settings, Quit, etc.).
+- **Elevated-App Stuck Dock Fix:** Dynamic pattern-resolved `WH_MOUSE_LL` forwarding keeps Glass Dock auto-hiding and re-revealing on bottom-edge hover over Administrator windows (Windhawk, Task Manager).
+- **Analytics & Telemetry Blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` before any DNS/TCP packet leaves your PC, and manages Glass Dock's native `pas-de-stats.txt` opt-out flag.
 */
 // ==/WindhawkModReadme==
 
@@ -36,12 +34,6 @@ Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in 
 - autoHideDockInMusicScene: true
   $name: Auto-hide dock during Music Scene
   $description: Smoothly hides the dock while Music Scene is open and slides it back up when you hover the bottom edge of the screen
-- scrollVolume: true
-  $name: Scroll dock for volume
-  $description: Scroll mouse wheel over Glass Dock to change system volume (triggers native Windows Volume OSD)
-- middleClickMute: true
-  $name: Middle-click dock to mute
-  $description: Middle-click over Glass Dock to toggle system mute
 - lyricsFont: dubai
   $name: Lyrics font
   $options:
@@ -60,6 +52,9 @@ Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in 
 - lyricsOffsetMs: 0
   $name: Lyrics timing offset (ms)
   $description: Fine-tune lyrics sync (-2000 to +2000 ms; positive shows lyrics earlier)
+- customClockFont: true
+  $name: Customize & un-squish Music Scene clock
+  $description: Replace Glass Dock's giant horizontally squished Bahnschrift clock with a crisp compact clock matching the Date font
 - clockFont: segoe_ui
   $name: Clock font
   $options:
@@ -82,9 +77,36 @@ Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with built-in 
   - semibold: SemiBold (600)
   - regular: Regular (400)
   - light: Light (300)
+- clockStretch: normal
+  $name: Clock font width
+  $options:
+  - normal: Normal (Recommended)
+  - semicondensed: Semi-Condensed
+  - condensed: Condensed (Original)
 - clockSizeScale: 100
   $name: Clock size scale (%)
   $description: Scale Music Scene compact clock size (60 to 140, default 100)
+- scrollVolume: true
+  $name: Scroll dock for volume
+  $description: Scroll mouse wheel over Glass Dock to change system volume
+- middleClickMute: true
+  $name: Middle-click dock to mute
+  $description: Middle-click over Glass Dock to toggle system mute
+- hideWindowsVolumeOsd: true
+  $name: Hide Windows default volume OSD slider
+  $description: Hides Windows 11's built-in Hardware Confirmator volume popup so only Glass Dock's Dynamic Island volume slider shows
+- toggleBgAppsOnSecondClick: true
+  $name: Click Background apps arrow again to close
+  $description: Clicking the Background apps arrow button while the popup is already open dismisses it cleanly
+- nativeTrayContextMenu: true
+  $name: Right-click Background apps for native tray menu
+  $description: Right-clicking any app in Background apps opens its real Windows system tray context menu (Settings, Quit, etc.)
+- fixElevatedAppStuck: true
+  $name: Fix dock stuck / hover reveal on elevated apps
+  $description: Keeps Glass Dock auto-hiding and re-revealing on bottom-edge hover over Administrator windows (Windhawk, Task Manager)
+- blockAnalytics: true
+  $name: Block Glass Dock analytics & telemetry
+  $description: Blocks Aptabase telemetry (us.aptabase.com) at WinHttpConnect and manages Glass Dock's native pas-de-stats.txt opt-out flag
 */
 // ==/WindhawkModSettings==
 
@@ -373,14 +395,121 @@ static DWORD WINAPI ExplorerRefreshTrayThread(LPVOID) {
     return 0;
 }
 
+// ============================================================================
+// EXPLORER.EXE: HIDE WINDOWS 11 DEFAULT VOLUME OSD (Hardware Confirmator)
+// ============================================================================
+using FnShowWindow = BOOL(WINAPI*)(HWND, int);
+using FnSetWindowPosExp = BOOL(WINAPI*)(HWND, HWND, int, int, int, int, UINT);
+static FnShowWindow g_origExpShowWindow = nullptr;
+static FnShowWindow g_origExpShowWindowAsync = nullptr;
+static FnSetWindowPosExp g_origExpSetWindowPos = nullptr;
+static std::atomic<bool> g_expHideVolumeOsd{true};
+static std::atomic<HWND> g_expLastOsdHwnd{nullptr};
+
+static bool IsWindowsVolumeOsdWindow(HWND hwnd, int proposedX, int proposedY, int proposedW, int proposedH, bool hasPos, bool hasSize) {
+    if (!hwnd) return false;
+    wchar_t cls[64]{};
+    if (!GetClassNameW(hwnd, cls, 64)) return false;
+
+    // Windows 11 (22H2 / 23H2 / 24H2 / 25H2): XamlExplorerHostIslandWindow hosting HardwareConfirmator
+    if (wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0 ||
+        wcscmp(cls, L"XamlExplorerHostIslandWindow_WASDK") == 0)
+    {
+        wchar_t title[64]{};
+        GetWindowTextW(hwnd, title, 64);
+        if (_wcsicmp(title, L"Hardware Confirmator") == 0 ||
+            _wcsicmp(title, L"HardwareConfirmator") == 0) {
+            return true;
+        }
+        // Never touch Task Switching (Alt+Tab) or other titled XAML islands
+        if (title[0] != L'\0') return false;
+
+        // Untitled XamlExplorerHostIslandWindow: match the small bottom-center Hardware Confirmator pill
+        RECT r{};
+        GetWindowRect(hwnd, &r);
+        int x = hasPos ? proposedX : r.left;
+        int y = hasPos ? proposedY : r.top;
+        int w = hasSize ? proposedW : (r.right - r.left);
+        int h = hasSize ? proposedH : (r.bottom - r.top);
+        if (w >= 100 && w <= 560 && h >= 28 && h <= 165) {
+            POINT centerPt{ x + w / 2, y + h / 2 };
+            HMONITOR hm = MonitorFromPoint(centerPt, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{ sizeof(mi) };
+            if (GetMonitorInfoW(hm, &mi)) {
+                int monW = mi.rcMonitor.right - mi.rcMonitor.left;
+                int monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
+                int monCx = mi.rcMonitor.left + monW / 2;
+                if (std::abs(centerPt.x - monCx) <= 160 && y >= mi.rcMonitor.top + (int)(monH * 0.62f)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Legacy Windows 10 Volume OSD fallback (NativeHWNDHost hosting DirectUIHWND)
+    if (wcscmp(cls, L"NativeHWNDHost") == 0) {
+        if (FindWindowExW(hwnd, nullptr, L"DirectUIHWND", nullptr) != nullptr) {
+            RECT r{};
+            GetWindowRect(hwnd, &r);
+            int w = hasSize ? proposedW : (r.right - r.left);
+            int h = hasSize ? proposedH : (r.bottom - r.top);
+            if (w > 40 && w < 450 && h > 40 && h < 350) return true;
+        }
+    }
+    return false;
+}
+
+static BOOL WINAPI Hook_ExpShowWindow(HWND hWnd, int nCmdShow) {
+    if (g_expHideVolumeOsd.load(std::memory_order_relaxed) && nCmdShow != SW_HIDE) {
+        if (hWnd == g_expLastOsdHwnd.load(std::memory_order_relaxed) ||
+            IsWindowsVolumeOsdWindow(hWnd, 0, 0, 0, 0, false, false)) {
+            g_expLastOsdHwnd.store(hWnd, std::memory_order_relaxed);
+            nCmdShow = SW_HIDE;
+        }
+    }
+    return g_origExpShowWindow(hWnd, nCmdShow);
+}
+
+static BOOL WINAPI Hook_ExpShowWindowAsync(HWND hWnd, int nCmdShow) {
+    if (g_expHideVolumeOsd.load(std::memory_order_relaxed) && nCmdShow != SW_HIDE) {
+        if (hWnd == g_expLastOsdHwnd.load(std::memory_order_relaxed) ||
+            IsWindowsVolumeOsdWindow(hWnd, 0, 0, 0, 0, false, false)) {
+            g_expLastOsdHwnd.store(hWnd, std::memory_order_relaxed);
+            nCmdShow = SW_HIDE;
+        }
+    }
+    return g_origExpShowWindowAsync(hWnd, nCmdShow);
+}
+
+static BOOL WINAPI Hook_ExpSetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags) {
+    if (g_expHideVolumeOsd.load(std::memory_order_relaxed)) {
+        bool hasPos = !(uFlags & SWP_NOMOVE);
+        bool hasSize = !(uFlags & SWP_NOSIZE);
+        if (IsWindowsVolumeOsdWindow(hWnd, X, Y, cx, cy, hasPos, hasSize)) {
+            g_expLastOsdHwnd.store(hWnd, std::memory_order_relaxed);
+            uFlags = (uFlags & ~SWP_SHOWWINDOW) | SWP_HIDEWINDOW;
+        } else if (hWnd == g_expLastOsdHwnd.load(std::memory_order_relaxed) && (uFlags & SWP_SHOWWINDOW)) {
+            uFlags = (uFlags & ~SWP_SHOWWINDOW) | SWP_HIDEWINDOW;
+        }
+    }
+    return g_origExpSetWindowPos(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
+}
+
 static BOOL InitExplorerTrayBridge() {
+    g_expHideVolumeOsd.store(Wh_GetIntSetting(L"hideWindowsVolumeOsd") != 0, std::memory_order_relaxed);
+    Wh_SetFunctionHook((void*)ShowWindow, (void*)Hook_ExpShowWindow, (void**)&g_origExpShowWindow);
+    Wh_SetFunctionHook((void*)ShowWindowAsync, (void*)Hook_ExpShowWindowAsync, (void**)&g_origExpShowWindowAsync);
+    Wh_SetFunctionHook((void*)SetWindowPos, (void*)Hook_ExpSetWindowPos, (void**)&g_origExpSetWindowPos);
+
     OpenOrCreateTrayBridge(true);
     g_hShellTrayWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!g_hShellTrayWnd) return FALSE;
+    if (!g_hShellTrayWnd) return TRUE;
     void* proc = (void*)GetWindowLongPtrW(g_hShellTrayWnd, GWLP_WNDPROC);
-    if (!proc) return FALSE;
-    Wh_SetFunctionHook(proc, (void*)Hook_ShellTrayWndProc, (void**)&g_origShellTrayWndProc);
-    g_expRefreshThread = CreateThread(nullptr, 0, ExplorerRefreshTrayThread, nullptr, 0, nullptr);
+    if (proc) {
+        Wh_SetFunctionHook(proc, (void*)Hook_ShellTrayWndProc, (void**)&g_origShellTrayWndProc);
+        g_expRefreshThread = CreateThread(nullptr, 0, ExplorerRefreshTrayThread, nullptr, 0, nullptr);
+    }
     return TRUE;
 }
 
@@ -400,7 +529,7 @@ struct Settings {
     bool toggleBgAppsOnSecondClick = true;
     bool nativeTrayContextMenu = true;
     bool fixElevatedAppStuck = true;
-    bool fixArabicLyrics = true;
+    bool blockAnalytics = true;
     bool customClockFont = true;
     std::wstring clockFont = L"Segoe UI";
     DWRITE_FONT_WEIGHT clockWeight = DWRITE_FONT_WEIGHT_BOLD;
@@ -442,15 +571,13 @@ static void LoadSettings() {
     s.middleClickMute = Wh_GetIntSetting(L"middleClickMute") != 0;
     s.autoHideDockInMusicScene = Wh_GetIntSetting(L"autoHideDockInMusicScene") != 0;
 
-    // Built-in enhancements (Glass Dock 2.0.2 natively fixed the chevron icon and RTL fallback)
     s.fixBackgroundAppsIcon = false;
     s.trayChevronOffsetX = 38.0f;
-    s.toggleBgAppsOnSecondClick = true;
-    s.nativeTrayContextMenu = true;
-    s.fixElevatedAppStuck = true;
-    s.fixArabicLyrics = false;
-    s.customClockFont = true;
-    s.clockStretch = DWRITE_FONT_STRETCH_NORMAL;
+    s.toggleBgAppsOnSecondClick = Wh_GetIntSetting(L"toggleBgAppsOnSecondClick") != 0;
+    s.nativeTrayContextMenu = Wh_GetIntSetting(L"nativeTrayContextMenu") != 0;
+    s.fixElevatedAppStuck = Wh_GetIntSetting(L"fixElevatedAppStuck") != 0;
+    s.blockAnalytics = Wh_GetIntSetting(L"blockAnalytics") != 0;
+    s.customClockFont = Wh_GetIntSetting(L"customClockFont") != 0;
 
     PCWSTR customFont = Wh_GetStringSetting(L"clockFontCustom");
     if (customFont && customFont[0] != L'\0') {
@@ -479,6 +606,14 @@ static void LoadSettings() {
         else if (wcscmp(wt, L"semibold") == 0) s.clockWeight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
         else s.clockWeight = DWRITE_FONT_WEIGHT_BOLD;
         Wh_FreeStringSetting(wt);
+    }
+
+    PCWSTR st = Wh_GetStringSetting(L"clockStretch");
+    if (st) {
+        if (wcscmp(st, L"semicondensed") == 0) s.clockStretch = DWRITE_FONT_STRETCH_SEMI_CONDENSED;
+        else if (wcscmp(st, L"condensed") == 0) s.clockStretch = DWRITE_FONT_STRETCH_CONDENSED;
+        else s.clockStretch = DWRITE_FONT_STRETCH_NORMAL;
+        Wh_FreeStringSetting(st);
     }
 
     int scale = Wh_GetIntSetting(L"clockSizeScale");
@@ -770,7 +905,7 @@ static bool IsBlockedTelemetryHost(LPCWSTR serverName) {
 }
 
 static HINTERNET WINAPI Hook_WinHttpConnect(HINTERNET hSession, LPCWSTR pswzServerName, INTERNET_PORT nServerPort, DWORD dwReserved) {
-    if (IsBlockedTelemetryHost(pswzServerName)) {
+    if (GetSettingsCopy().blockAnalytics && IsBlockedTelemetryHost(pswzServerName)) {
         DebugLog("Blocked telemetry connection to '%ls'", pswzServerName);
         SetLastError(ERROR_WINHTTP_CANNOT_CONNECT);
         return nullptr;
@@ -778,30 +913,34 @@ static HINTERNET WINAPI Hook_WinHttpConnect(HINTERNET hSession, LPCWSTR pswzServ
     return g_origWinHttpConnect(hSession, pswzServerName, nServerPort, dwReserved);
 }
 
-static void EnsureAnalyticsOptOutFlag() {
-    auto touchFile = [](const std::wstring& path) {
-        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-        HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (hf != INVALID_HANDLE_VALUE) {
-            const char msg[] = "1\n";
-            DWORD written = 0;
-            WriteFile(hf, msg, sizeof(msg) - 1, &written, nullptr);
-            CloseHandle(hf);
+static void SyncAnalyticsOptOutFlag(bool enableBlock) {
+    auto applyFile = [&](const std::wstring& path) {
+        if (enableBlock) {
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+            HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) {
+                const char msg[] = "1\n";
+                DWORD written = 0;
+                WriteFile(hf, msg, sizeof(msg) - 1, &written, nullptr);
+                CloseHandle(hf);
+            }
+        } else {
+            DeleteFileW(path.c_str());
         }
     };
     wchar_t appData[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
         std::wstring dir = std::wstring(appData) + L"\\glass-dock";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        touchFile(dir + L"\\pas-de-stats.txt");
+        if (enableBlock) CreateDirectoryW(dir.c_str(), nullptr);
+        applyFile(dir + L"\\pas-de-stats.txt");
     }
     wchar_t exePath[MAX_PATH]{};
     if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
         wchar_t* slash = wcsrchr(exePath, L'\\');
         if (slash) {
             *(slash + 1) = L'\0';
-            touchFile(std::wstring(exePath) + L"pas-de-stats.txt");
+            applyFile(std::wstring(exePath) + L"pas-de-stats.txt");
         }
     }
 }
@@ -1674,8 +1813,7 @@ static bool IsDesktopOrShellWindow(HWND hwnd) {
     return wcscmp(cls, L"Progman") == 0 ||
            wcscmp(cls, L"WorkerW") == 0 ||
            wcscmp(cls, L"Shell_TrayWnd") == 0 ||
-           wcscmp(cls, L"GlassDockRust") == 0 ||
-           wcscmp(cls, L"GlassDockBarre") == 0;
+           wcsncmp(cls, L"GlassDock", 9) == 0;
 }
 
 static std::atomic<int> g_dockSlideOffsetPx{0};
@@ -1807,7 +1945,7 @@ static void ResolveExistingGdMouseProc() {
     for (WORD s = 0; s < nt->FileHeader.NumberOfSections; s++, sec++) {
         if (memcmp(sec->Name, ".text", 5) != 0) continue;
         const uint8_t* start = base + sec->VirtualAddress;
-        size_t scanLen = std::min<size_t>(sec->Misc.VirtualSize, 0x280000);
+        size_t scanLen = std::min<size_t>(sec->Misc.VirtualSize, 0x800000);
         if (scanLen < 24) break;
         for (size_t i = 0; i + 20 < scanLen; i++) {
             if (start[i] == 0x48 && start[i+1] == 0x8D && start[i+2] == 0x15 &&
@@ -2012,6 +2150,7 @@ static BOOL WINAPI Hook_SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int
     }
     BOOL ok = g_origSetWindowPos(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
     if (!ok && GetLastError() == ERROR_ACCESS_DENIED &&
+        GetSettingsCopy().fixElevatedAppStuck &&
         hWndInsertAfter != HWND_TOP && hWndInsertAfter != HWND_BOTTOM &&
         hWndInsertAfter != HWND_TOPMOST && hWndInsertAfter != HWND_NOTOPMOST &&
         IsElevatedWindow(hWndInsertAfter)) {
@@ -3415,9 +3554,9 @@ BOOL Wh_ModInit() {
     if (cmd && wcsstr(cmd, L"--garde") != nullptr) return FALSE;
 
     LoadSettings();
-    EnsureAnalyticsOptOutFlag();
+    SyncAnalyticsOptOutFlag(GetSettingsCopy().blockAnalytics);
     OpenOrCreateTrayBridge(false);
-    DebugLog("Glass Dock Enhancements v3.4.0 initialized");
+    DebugLog("Glass Dock Enhancements v3.6.0 initialized");
 
     IUnknown* tmpDw = nullptr;
     if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &tmpDw)) && tmpDw) {
@@ -3441,7 +3580,7 @@ BOOL Wh_ModInit() {
     g_smtcStop.store(false);
     g_smtcThread = CreateThread(nullptr, 0, SmtcLyricsWorkerThread, nullptr, 0, nullptr);
     g_mouseThread = CreateThread(nullptr, 0, MouseHookThreadProc, nullptr, 0, &g_mouseThreadId);
-    Wh_Log(L"Glass Dock Enhancements v3.4.0 initialized!");
+    Wh_Log(L"Glass Dock Enhancements v3.6.0 initialized!");
     return TRUE;
 }
 
@@ -3484,5 +3623,10 @@ void Wh_ModUninit() {
 }
 
 void Wh_ModSettingsChanged() {
-    if (!g_isExplorer) LoadSettings();
+    if (g_isExplorer) {
+        g_expHideVolumeOsd.store(Wh_GetIntSetting(L"hideWindowsVolumeOsd") != 0, std::memory_order_relaxed);
+    } else {
+        LoadSettings();
+        SyncAnalyticsOptOutFlag(GetSettingsCopy().blockAnalytics);
+    }
 }
