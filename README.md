@@ -22,7 +22,7 @@ Every feature and fix is **individually toggleable** in Windhawk's Mod Settings.
 - **Tip — Hide Windows 11 volume popup:** If you use Glass Dock's Dynamic Island volume slider and want to hide only Windows 11's built-in volume popup (while keeping brightness, airplane mode, and camera indicators), install **[On-Screen Indicator Position](https://windhawk.net/mods/on-screen-indicator-position)** and set its volume indicator to hidden.
 
 ### Compatibility & Privacy Fixes (All Toggleable in Settings)
-- **Elevated-app stuck dock fix:** Keeps Glass Dock auto-hiding and re-revealing cleanly on bottom-edge hover over Administrator windows (such as Windhawk and Task Manager) by dispatching mouse updates safely on Glass Dock's hook-owning UI thread.
+- **Elevated-app stuck dock fix:** Keeps Glass Dock auto-hiding and re-revealing cleanly on bottom-edge hover over Administrator windows (such as Windhawk and Task Manager) by capturing Glass Dock's `SetWindowsHookExW` hook thread at startup and dispatching mouse updates safely on that UI thread (restart Glass Dock once if enabled while already running).
 - **Analytics & telemetry blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) purely in memory at `WinHttpConnect` before any DNS or TCP packet leaves your PC, without writing any files to disk.
 
 ## Installation
