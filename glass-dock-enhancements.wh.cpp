@@ -1,28 +1,34 @@
 // ==WindhawkMod==
 // @id              glass-dock-enhancements
 // @name            Glass Dock Enhancements
-// @description     Reworked Apple Music split-screen Music Scene (single-pass cover backdrop, left rounded-square art, right animated multi-source lyrics, compact clock, dock auto-hide), Background apps toggle & native right-click menus, scroll volume, elevated-app dock fix, and built-in analytics blocking
-// @version         3.6.0
+// @description     Enhances Glass Dock with an Apple Music split-screen Music Scene, synced lyrics, compact clock, dock auto-hide, smoother animations, volume scroll, Windows volume OSD hiding, and analytics blocking
+// @version         1.0
 // @author          mkasem06
-// @github          https://github.com/mkasem06/glass-dock-enhancements
+// @github          https://github.com/mkasem06
+// @homepage        https://github.com/mkasem06/glass-dock-enhancements
+// @license         MIT
 // @include         Glass Dock.exe
 // @include         explorer.exe
-// @compilerOptions -ld2d1 -ldwrite -luser32 -lole32 -ld3d11 -ldxgi -lwindowscodecs -lversion -lshell32 -lwinhttp
+// @architecture    x86-64
+// @compilerOptions -ld2d1 -ldwrite -luser32 -lole32 -ld3d11 -ldxgi -lwindowscodecs -lwinhttp -lwinmm
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
-# Glass Dock Enhancements v3.5.0 (Glass Dock 2.0.2+)
+# Glass Dock Enhancements
 
-Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with every feature and fix individually toggleable in **Settings**:
+Enhances **[Glass Dock](https://github.com/Nixouuu/glass-dock)** (`Glass Dock.exe` v2.1.1+) on Windows 11 with every feature and fix individually toggleable in **Settings**:
 
-- **Apple Music Split-Screen Music Scene & Synced Lyrics:** Single-pass dynamic cover-color backdrop (zero stacked layers), left rounded-square high-res SMTC cover art, and a wide right column with 60fps animated synced lyrics (**LyricsPlus / Apple Music / Deezer -> LRCLIB -> NetEase**, cached locally for **0 KB** on replay).
-- **Compact Un-Squished Clock:** Replaces Glass Dock's oversized horizontally squished `Bahnschrift` clock with a clean clock matching the Date font (`Segoe UI` Bold by default), customizable in font, weight, width, and size.
-- **Auto-Hide Dock During Music Scene:** Smoothly slides the dock off-screen during Music Scene and glides it back up on bottom-edge hover.
-- **Scroll-on-Dock Volume & Hide Default Windows Volume OSD:** Scroll over Glass Dock to adjust system volume, middle-click to mute, and optionally hide Windows 11's duplicate default Volume OSD (`Hardware Confirmator`) so only Glass Dock's Dynamic Island volume slider appears.
-- **Background Apps Fixes:** Click the Background apps arrow again to close the popup, and right-click any background app for its native Windows system tray context menu (Settings, Quit, etc.).
-- **Elevated-App Stuck Dock Fix:** Dynamic pattern-resolved `WH_MOUSE_LL` forwarding keeps Glass Dock auto-hiding and re-revealing on bottom-edge hover over Administrator windows (Windhawk, Task Manager).
-- **Analytics & Telemetry Blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` before any DNS/TCP packet leaves your PC, and manages Glass Dock's native `pas-de-stats.txt` opt-out flag.
+- **Apple Music Split-Screen Music Scene & Synced Lyrics:** Single-pass dynamic cover-color backdrop, left rounded-square high-res cover art via Windows SMTC, and a wide right column with 60fps animated synced lyrics (supports native Arabic RTL and Latin LTR).
+- **Compact Un-Squished Clock:** Replaces Glass Dock's oversized horizontally squished `Bahnschrift` clock with a clean compact clock matching the date font (`Segoe UI` Bold by default), customizable in font, weight, width, and size.
+- **Auto-Hide Dock During Music Scene:** Smoothly glides the dock off-screen while the Music Scene is open and slides it back up on bottom-edge hover.
+- **Smoother Dock & App-Opening Animations:** Raises timer resolution to 1ms, enables DWM MMCSS & `ABOVE_NORMAL` process priority (preventing newly launched apps from starving Glass Dock's opening animation), and adapts Glass Dock's 15ms UI animation timer/sleeps to your display's native refresh rate (e.g. 120Hz/144Hz).
+- **Scroll-on-Dock Volume & Hide Windows Default Volume OSD:** Scroll over Glass Dock to adjust system volume, middle-click to mute, and optionally hide Windows 11's built-in Hardware Confirmator volume popup so only Glass Dock's Dynamic Island volume slider appears.
+- **Elevated-App Stuck Dock Fix:** Keeps Glass Dock auto-hiding and re-revealing on bottom-edge hover over Administrator windows (such as Windhawk and Task Manager).
+- **Analytics & Telemetry Blocker:** Blocks Glass Dock's Aptabase telemetry (`us.aptabase.com`) at `WinHttpConnect` and sets Glass Dock's native `pas-de-stats.txt` opt-out flag in `%APPDATA%\glass-dock\`.
+
+### Network & Privacy Notes
+- When the reworked Music Scene is enabled, the mod fetches synchronized lyrics from `lyricsplus.binimum.org`, `lrclib.net`, and `music.163.com` and caches them locally in `%APPDATA%\glass-dock\mod-lyrics-cache\` so replayed tracks make no network requests.
 */
 // ==/WindhawkModReadme==
 
@@ -86,6 +92,9 @@ Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with every fea
 - clockSizeScale: 100
   $name: Clock size scale (%)
   $description: Scale Music Scene compact clock size (60 to 140, default 100)
+- smoothAnimations: true
+  $name: Smoother dock & app-opening animations
+  $description: Uses 1ms timer resolution, DWM MMCSS, ABOVE_NORMAL process priority, and native monitor refresh rate timing (e.g. 120Hz/144Hz) so dock and app-opening animations stay fluid
 - scrollVolume: true
   $name: Scroll dock for volume
   $description: Scroll mouse wheel over Glass Dock to change system volume
@@ -95,25 +104,17 @@ Directly enhances your original **Glass Dock** (`Glass Dock.exe`) with every fea
 - hideWindowsVolumeOsd: true
   $name: Hide Windows default volume OSD slider
   $description: Hides Windows 11's built-in Hardware Confirmator volume popup so only Glass Dock's Dynamic Island volume slider shows
-- toggleBgAppsOnSecondClick: true
-  $name: Click Background apps arrow again to close
-  $description: Clicking the Background apps arrow button while the popup is already open dismisses it cleanly
-- nativeTrayContextMenu: true
-  $name: Right-click Background apps for native tray menu
-  $description: Right-clicking any app in Background apps opens its real Windows system tray context menu (Settings, Quit, etc.)
 - fixElevatedAppStuck: true
   $name: Fix dock stuck / hover reveal on elevated apps
   $description: Keeps Glass Dock auto-hiding and re-revealing on bottom-edge hover over Administrator windows (Windhawk, Task Manager)
 - blockAnalytics: true
   $name: Block Glass Dock analytics & telemetry
-  $description: Blocks Aptabase telemetry (us.aptabase.com) at WinHttpConnect and manages Glass Dock's native pas-de-stats.txt opt-out flag
+  $description: Blocks Aptabase telemetry (us.aptabase.com) at WinHttpConnect and sets Glass Dock's native pas-de-stats.txt opt-out flag
 */
 // ==/WindhawkModSettings==
 
 #include <windows.h>
-#include <shellapi.h>
-#include <shlobj.h>
-#include <tlhelp32.h>
+#include <mmsystem.h>
 #include <winhttp.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
@@ -150,249 +151,6 @@ static bool IsCurrentProcessName(const wchar_t* targetName) {
     const wchar_t* base = wcsrchr(path, L'\\');
     base = base ? (base + 1) : path;
     return _wcsicmp(base, targetName) == 0;
-}
-
-// ============================================================================
-// LIGHTWEIGHT DIAGNOSTIC LOGGER (capped, thread-safe, in %TEMP%)
-// ============================================================================
-static std::mutex g_logMtx;
-static int g_logLines = 0;
-
-static void DebugLog(const char* fmt, ...) {
-    std::lock_guard<std::mutex> lk(g_logMtx);
-    if (g_logLines >= 220) return;
-    g_logLines++;
-    char path[MAX_PATH]{};
-    DWORD n = GetTempPathA(MAX_PATH, path);
-    if (n == 0 || n + 28 >= MAX_PATH) return;
-    strcat_s(path, "glass_dock_mod.log");
-    FILE* f = nullptr;
-    if (fopen_s(&f, path, "a") == 0 && f) {
-        fprintf(f, "[%s:%lu] ", g_isExplorer ? "EXP" : "GD", (unsigned long)GetCurrentProcessId());
-        va_list ap;
-        va_start(ap, fmt);
-        vfprintf(f, fmt, ap);
-        va_end(ap);
-        fputc('\n', f);
-        fclose(f);
-    }
-}
-
-// ============================================================================
-// SHARED MEMORY TRAY BRIDGE (explorer.exe -> Glass Dock.exe)
-// ============================================================================
-static constexpr uint32_t TRAY_BRIDGE_MAGIC = 0x47445452; // 'GDTR'
-static constexpr uint32_t TRAY_BRIDGE_MAX = 64;
-static constexpr wchar_t TRAY_BRIDGE_NAME[] = L"Local\\GlassDockTrayBridge_v2";
-static constexpr wchar_t TRAY_BRIDGE_MUTEX[] = L"Local\\GlassDockTrayBridgeMtx_v2";
-
-struct SharedTrayIcon {
-    uint64_t hwnd;
-    uint32_t uID;
-    uint32_t uCallbackMessage;
-    uint32_t uVersion;
-    uint32_t pid;
-    uint8_t  inUse;
-    uint8_t  reserved[3];
-    wchar_t  szTip[128];
-    wchar_t  exePath[260];
-    wchar_t  fileDesc[128];
-    wchar_t  productName[128];
-};
-
-struct SharedTrayTable {
-    uint32_t magic;
-    uint32_t version;
-    SharedTrayIcon items[TRAY_BRIDGE_MAX];
-};
-
-static HANDLE g_trayMap = nullptr;
-static SharedTrayTable* g_trayTbl = nullptr;
-static HANDLE g_trayMtx = nullptr;
-
-static bool OpenOrCreateTrayBridge(bool create) {
-    if (g_trayTbl) return true;
-    g_trayMtx = CreateMutexW(nullptr, FALSE, TRAY_BRIDGE_MUTEX);
-    if (create) {
-        g_trayMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedTrayTable), TRAY_BRIDGE_NAME);
-    } else {
-        g_trayMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, TRAY_BRIDGE_NAME);
-        if (!g_trayMap) {
-            g_trayMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedTrayTable), TRAY_BRIDGE_NAME);
-        }
-    }
-    if (!g_trayMap) return false;
-    g_trayTbl = (SharedTrayTable*)MapViewOfFile(g_trayMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedTrayTable));
-    if (!g_trayTbl) {
-        CloseHandle(g_trayMap);
-        g_trayMap = nullptr;
-        return false;
-    }
-    if (g_trayTbl->magic != TRAY_BRIDGE_MAGIC) {
-        if (g_trayMtx) WaitForSingleObject(g_trayMtx, 500);
-        if (g_trayTbl->magic != TRAY_BRIDGE_MAGIC) {
-            memset(g_trayTbl, 0, sizeof(SharedTrayTable));
-            g_trayTbl->magic = TRAY_BRIDGE_MAGIC;
-            g_trayTbl->version = 1;
-        }
-        if (g_trayMtx) ReleaseMutex(g_trayMtx);
-    }
-    return true;
-}
-
-static void CloseTrayBridge() {
-    if (g_trayTbl) { UnmapViewOfFile(g_trayTbl); g_trayTbl = nullptr; }
-    if (g_trayMap) { CloseHandle(g_trayMap); g_trayMap = nullptr; }
-    if (g_trayMtx) { CloseHandle(g_trayMtx); g_trayMtx = nullptr; }
-}
-
-static void QueryExeVersionStrings(const wchar_t* exePath, wchar_t* outDesc, size_t descCap, wchar_t* outProd, size_t prodCap) {
-    outDesc[0] = L'\0';
-    outProd[0] = L'\0';
-    if (!exePath || !exePath[0]) return;
-    DWORD dummy = 0;
-    DWORD sz = GetFileVersionInfoSizeW(exePath, &dummy);
-    if (sz == 0 || sz > 2 * 1024 * 1024) return;
-    std::vector<uint8_t> buf(sz);
-    if (!GetFileVersionInfoW(exePath, 0, sz, buf.data())) return;
-
-    struct LangCP { WORD lang; WORD cp; };
-    LangCP* trans = nullptr;
-    UINT transLen = 0;
-    WORD lang = 0x0409, cp = 0x04B0;
-    if (VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", (void**)&trans, &transLen) && trans && transLen >= sizeof(LangCP)) {
-        lang = trans[0].lang;
-        cp = trans[0].cp;
-    }
-
-    auto readKey = [&](const wchar_t* key, wchar_t* dst, size_t cap) {
-        wchar_t q[128]{};
-        swprintf_s(q, L"\\StringFileInfo\\%04x%04x\\%s", lang, cp, key);
-        wchar_t* val = nullptr;
-        UINT len = 0;
-        if (VerQueryValueW(buf.data(), q, (void**)&val, &len) && val && len > 0) {
-            wcsncpy_s(dst, cap, val, _TRUNCATE);
-        }
-    };
-    readKey(L"FileDescription", outDesc, descCap);
-    readKey(L"ProductName", outProd, prodCap);
-}
-
-// ============================================================================
-// EXPLORER.EXE TRAY ICON COLLECTOR (WM_COPYDATA / SHELLTRAYDATA)
-// ============================================================================
-#pragma pack(push, 1)
-struct SHELLTRAYDATA_PREFIX {
-    DWORD dwSignature;      // 0x34753423
-    DWORD dwMessage;        // NIM_ADD(0), NIM_MODIFY(1), NIM_DELETE(2), NIM_SETVERSION(4)
-    DWORD cbSize;
-    DWORD hWnd;
-    UINT  uID;
-    UINT  uFlags;
-    UINT  uCallbackMessage;
-    DWORD hIcon;
-    WCHAR szTip[128];
-    DWORD dwState;
-    DWORD dwStateMask;
-    WCHAR szInfo[256];
-    UINT  uTimeoutOrVersion;
-};
-#pragma pack(pop)
-
-using FnWndProc = LRESULT(CALLBACK*)(HWND, UINT, WPARAM, LPARAM);
-static FnWndProc g_origShellTrayWndProc = nullptr;
-static HWND g_hShellTrayWnd = nullptr;
-static HANDLE g_expRefreshThread = nullptr;
-
-static void HandleShellTrayCopyData(const COPYDATASTRUCT* cds) {
-    if (!cds || cds->dwData != 1 || !cds->lpData || cds->cbData < 32) return;
-    const auto* p = (const SHELLTRAYDATA_PREFIX*)cds->lpData;
-    if (p->dwSignature != 0x34753423) return;
-    if (!OpenOrCreateTrayBridge(true)) return;
-
-    HWND iconHwnd = (HWND)(INT_PTR)(INT32)p->hWnd;
-    UINT uID = p->uID;
-    DWORD dwMsg = p->dwMessage;
-    if (!iconHwnd) return;
-
-    if (g_trayMtx) WaitForSingleObject(g_trayMtx, 250);
-
-    int idx = -1;
-    int freeIdx = -1;
-    for (int i = 0; i < (int)TRAY_BRIDGE_MAX; i++) {
-        auto& it = g_trayTbl->items[i];
-        if (it.inUse) {
-            if (it.hwnd == (uint64_t)(uintptr_t)iconHwnd && it.uID == uID) {
-                idx = i;
-                break;
-            }
-            if (!IsWindow((HWND)(uintptr_t)it.hwnd)) {
-                it.inUse = 0;
-                if (freeIdx == -1) freeIdx = i;
-            }
-        } else if (freeIdx == -1) {
-            freeIdx = i;
-        }
-    }
-
-    if (dwMsg == NIM_DELETE) {
-        if (idx >= 0) g_trayTbl->items[idx].inUse = 0;
-    } else if (dwMsg == NIM_ADD || dwMsg == NIM_MODIFY || dwMsg == NIM_SETVERSION) {
-        if (idx < 0) idx = freeIdx;
-        if (idx >= 0) {
-            auto& it = g_trayTbl->items[idx];
-            bool isNew = !it.inUse;
-            if (isNew) {
-                memset(&it, 0, sizeof(it));
-                it.inUse = 1;
-                it.hwnd = (uint64_t)(uintptr_t)iconHwnd;
-                it.uID = uID;
-            }
-            if ((p->uFlags & NIF_MESSAGE) && p->uCallbackMessage != 0) {
-                it.uCallbackMessage = p->uCallbackMessage;
-            }
-            if ((p->uFlags & NIF_TIP) && cds->cbData >= 32 + 128) {
-                size_t maxTip = (p->cbSize >= 280 && cds->cbData >= 8 + 280) ? 127 : 63;
-                wcsncpy_s(it.szTip, 128, p->szTip, maxTip);
-            }
-            if (dwMsg == NIM_SETVERSION && p->cbSize >= 804 && cds->cbData >= offsetof(SHELLTRAYDATA_PREFIX, uTimeoutOrVersion) + sizeof(UINT)) {
-                it.uVersion = p->uTimeoutOrVersion;
-            }
-            if (isNew || it.pid == 0 || it.exePath[0] == L'\0') {
-                DWORD pid = 0;
-                GetWindowThreadProcessId(iconHwnd, &pid);
-                it.pid = pid;
-                if (pid) {
-                    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-                    if (hp) {
-                        DWORD cch = 260;
-                        if (QueryFullProcessImageNameW(hp, 0, it.exePath, &cch)) {
-                            QueryExeVersionStrings(it.exePath, it.fileDesc, 128, it.productName, 128);
-                        }
-                        CloseHandle(hp);
-                    }
-                }
-            }
-        }
-    }
-
-    if (g_trayMtx) ReleaseMutex(g_trayMtx);
-}
-
-static LRESULT CALLBACK Hook_ShellTrayWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    if (hwnd == g_hShellTrayWnd && uMsg == WM_COPYDATA && lParam != 0) {
-        HandleShellTrayCopyData((const COPYDATASTRUCT*)lParam);
-    }
-    return g_origShellTrayWndProc(hwnd, uMsg, wParam, lParam);
-}
-
-static DWORD WINAPI ExplorerRefreshTrayThread(LPVOID) {
-    Sleep(500);
-    UINT msg = RegisterWindowMessageW(L"TaskbarCreated");
-    if (msg) {
-        SendNotifyMessageW(HWND_BROADCAST, msg, 0, 0);
-    }
-    return 0;
 }
 
 // ============================================================================
@@ -496,20 +254,11 @@ static BOOL WINAPI Hook_ExpSetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, 
     return g_origExpSetWindowPos(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
 }
 
-static BOOL InitExplorerTrayBridge() {
+static BOOL InitExplorerOsdHider() {
     g_expHideVolumeOsd.store(Wh_GetIntSetting(L"hideWindowsVolumeOsd") != 0, std::memory_order_relaxed);
     Wh_SetFunctionHook((void*)ShowWindow, (void*)Hook_ExpShowWindow, (void**)&g_origExpShowWindow);
     Wh_SetFunctionHook((void*)ShowWindowAsync, (void*)Hook_ExpShowWindowAsync, (void**)&g_origExpShowWindowAsync);
     Wh_SetFunctionHook((void*)SetWindowPos, (void*)Hook_ExpSetWindowPos, (void**)&g_origExpSetWindowPos);
-
-    OpenOrCreateTrayBridge(true);
-    g_hShellTrayWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!g_hShellTrayWnd) return TRUE;
-    void* proc = (void*)GetWindowLongPtrW(g_hShellTrayWnd, GWLP_WNDPROC);
-    if (proc) {
-        Wh_SetFunctionHook(proc, (void*)Hook_ShellTrayWndProc, (void**)&g_origShellTrayWndProc);
-        g_expRefreshThread = CreateThread(nullptr, 0, ExplorerRefreshTrayThread, nullptr, 0, nullptr);
-    }
     return TRUE;
 }
 
@@ -521,13 +270,10 @@ struct Settings {
     std::wstring lyricsFont = L"Dubai";
     float lyricsFontSize = 42.0f;
     int lyricsOffsetMs = 0;
+    bool smoothAnimations = true;
     bool scrollVolume = true;
     bool middleClickMute = true;
     bool autoHideDockInMusicScene = true;
-    bool fixBackgroundAppsIcon = true;
-    float trayChevronOffsetX = 38.0f;
-    bool toggleBgAppsOnSecondClick = true;
-    bool nativeTrayContextMenu = true;
     bool fixElevatedAppStuck = true;
     bool blockAnalytics = true;
     bool customClockFont = true;
@@ -567,14 +313,10 @@ static void LoadSettings() {
     int loff = Wh_GetIntSetting(L"lyricsOffsetMs");
     s.lyricsOffsetMs = std::clamp(loff, -2000, 2000);
 
+    s.smoothAnimations = Wh_GetIntSetting(L"smoothAnimations") != 0;
     s.scrollVolume = Wh_GetIntSetting(L"scrollVolume") != 0;
     s.middleClickMute = Wh_GetIntSetting(L"middleClickMute") != 0;
     s.autoHideDockInMusicScene = Wh_GetIntSetting(L"autoHideDockInMusicScene") != 0;
-
-    s.fixBackgroundAppsIcon = false;
-    s.trayChevronOffsetX = 38.0f;
-    s.toggleBgAppsOnSecondClick = Wh_GetIntSetting(L"toggleBgAppsOnSecondClick") != 0;
-    s.nativeTrayContextMenu = Wh_GetIntSetting(L"nativeTrayContextMenu") != 0;
     s.fixElevatedAppStuck = Wh_GetIntSetting(L"fixElevatedAppStuck") != 0;
     s.blockAnalytics = Wh_GetIntSetting(L"blockAnalytics") != 0;
     s.customClockFont = Wh_GetIntSetting(L"customClockFont") != 0;
@@ -906,7 +648,7 @@ static bool IsBlockedTelemetryHost(LPCWSTR serverName) {
 
 static HINTERNET WINAPI Hook_WinHttpConnect(HINTERNET hSession, LPCWSTR pswzServerName, INTERNET_PORT nServerPort, DWORD dwReserved) {
     if (GetSettingsCopy().blockAnalytics && IsBlockedTelemetryHost(pswzServerName)) {
-        DebugLog("Blocked telemetry connection to '%ls'", pswzServerName);
+        Wh_Log(L"Blocked telemetry connection to '%ls'", pswzServerName);
         SetLastError(ERROR_WINHTTP_CANNOT_CONNECT);
         return nullptr;
     }
@@ -914,33 +656,22 @@ static HINTERNET WINAPI Hook_WinHttpConnect(HINTERNET hSession, LPCWSTR pswzServ
 }
 
 static void SyncAnalyticsOptOutFlag(bool enableBlock) {
-    auto applyFile = [&](const std::wstring& path) {
-        if (enableBlock) {
-            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-            HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (hf != INVALID_HANDLE_VALUE) {
-                const char msg[] = "1\n";
-                DWORD written = 0;
-                WriteFile(hf, msg, sizeof(msg) - 1, &written, nullptr);
-                CloseHandle(hf);
-            }
-        } else {
-            DeleteFileW(path.c_str());
-        }
-    };
     wchar_t appData[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
         std::wstring dir = std::wstring(appData) + L"\\glass-dock";
-        if (enableBlock) CreateDirectoryW(dir.c_str(), nullptr);
-        applyFile(dir + L"\\pas-de-stats.txt");
-    }
-    wchar_t exePath[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
-        wchar_t* slash = wcsrchr(exePath, L'\\');
-        if (slash) {
-            *(slash + 1) = L'\0';
-            applyFile(std::wstring(exePath) + L"pas-de-stats.txt");
+        std::wstring flagPath = dir + L"\\pas-de-stats.txt";
+        if (enableBlock) {
+            CreateDirectoryW(dir.c_str(), nullptr);
+            if (GetFileAttributesW(flagPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                HANDLE hf = CreateFileW(flagPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    const char msg[] = "1\n";
+                    DWORD written = 0;
+                    WriteFile(hf, msg, sizeof(msg) - 1, &written, nullptr);
+                    CloseHandle(hf);
+                }
+            }
         }
     }
 }
@@ -1296,10 +1027,10 @@ static void FetchBestLyricsForTrack(const std::wstring& trackKey, const std::wst
 
     if (!lines.empty()) {
         SaveLyricsToDiskCache(trackKey, lines, synced, source);
-        DebugLog("Loaded %zu lyrics lines (%s) for '%ls - %ls' from %ls",
-            lines.size(), synced ? "synced" : "plain", artist.c_str(), title.c_str(), source.c_str());
+        Wh_Log(L"Loaded %zu lyrics lines (%ls) for '%ls - %ls' from %ls",
+            lines.size(), synced ? L"synced" : L"plain", artist.c_str(), title.c_str(), source.c_str());
     } else {
-        DebugLog("No lyrics found for '%ls - %ls'", artist.c_str(), title.c_str());
+        Wh_Log(L"No lyrics found for '%ls - %ls'", artist.c_str(), title.c_str());
     }
 
     std::lock_guard<std::mutex> lk(g_lyrMtx);
@@ -1534,257 +1265,64 @@ static DWORD WINAPI SmtcLyricsWorkerThread(LPVOID) {
 }
 
 // ============================================================================
-// BACKGROUND APPS POPUP TRACKING + NATIVE RIGHT-CLICK MENU DISPATCH
+// SMOOTHER ANIMATIONS (High-Refresh Timer / 1ms Resolution / MMCSS / Priority)
 // ============================================================================
-struct BgAppScreenRow {
-    std::wstring label;
-    int yTop;
-    int yBottom;
-};
+using FnSetTimer = UINT_PTR(WINAPI*)(HWND, UINT_PTR, UINT, TIMERPROC);
+using FnSleep = void(WINAPI*)(DWORD);
+static FnSetTimer g_origSetTimer = nullptr;
+static FnSleep g_origSleep = nullptr;
+static std::atomic<bool> g_timerPeriodActive{false};
+static std::atomic<UINT> g_nativeFrameMs{8};
 
-static std::mutex g_uiMtx;
-static int g_chevronScreenX = -1000;
-static int g_chevronScreenY = -1000;
-static ULONGLONG g_lastChevronTick = 0;
-static ULONGLONG g_lastBgAppsDrawTick = 0;
-static RECT g_bgAppsMenuRect{};
-static std::vector<BgAppScreenRow> g_bgAppsRows;
-
-static std::wstring ToLowerTrim(const std::wstring& s) {
-    std::wstring out;
-    out.reserve(s.size());
-    for (wchar_t c : s) {
-        if (c == L'.' || c == L'_' || c == L'-') out.push_back(L' ');
-        else out.push_back((wchar_t)towlower(c));
+static UINT RefreshNativeFrameIntervalMs() {
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    UINT hz = 60;
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
+        dm.dmDisplayFrequency >= 48 && dm.dmDisplayFrequency <= 480) {
+        hz = dm.dmDisplayFrequency;
     }
-    while (!out.empty() && out.front() == L' ') out.erase(out.begin());
-    while (!out.empty() && out.back() == L' ') out.pop_back();
-    return out;
+    UINT ms = (UINT)std::clamp<int>((int)std::floor(1000.0 / (double)hz), 4, 15);
+    g_nativeFrameMs.store(ms, std::memory_order_relaxed);
+    return ms;
 }
 
-static std::wstring BaseNameNoExt(const std::wstring& path) {
-    size_t sl = path.find_last_of(L"\\/");
-    std::wstring base = (sl == std::wstring::npos) ? path : path.substr(sl + 1);
-    size_t dot = base.find_last_of(L'.');
-    if (dot != std::wstring::npos) base = base.substr(0, dot);
-    return base;
-}
+static void ApplySmoothAnimationsMode(bool enable) {
+    RefreshNativeFrameIntervalMs();
+    using FnDwmEnableMMCSS = HRESULT(WINAPI*)(BOOL);
+    HMODULE hDwm = GetModuleHandleW(L"dwmapi.dll");
+    if (!hDwm) hDwm = LoadLibraryW(L"dwmapi.dll");
+    auto pDwmEnableMMCSS = hDwm ? (FnDwmEnableMMCSS)GetProcAddress(hDwm, "DwmEnableMMCSS") : nullptr;
 
-static int ScoreLabelMatch(const std::wstring& rowLabel, const std::wstring& cand) {
-    if (rowLabel.empty() || cand.empty()) return 0;
-    std::wstring a = ToLowerTrim(rowLabel);
-    std::wstring b = ToLowerTrim(cand);
-    if (a.empty() || b.empty()) return 0;
-    if (a == b) return 100;
-    if (b.find(a) != std::wstring::npos || a.find(b) != std::wstring::npos) {
-        return 60 + (int)std::min(a.size(), b.size());
-    }
-    size_t spA = a.find(L' ');
-    std::wstring tokA = (spA == std::wstring::npos) ? a : a.substr(0, spA);
-    if (tokA.size() >= 4 && b.find(tokA) != std::wstring::npos) return 40;
-    return 0;
-}
-
-static bool FindBestTrayEntryForLabel(const std::wstring& label, SharedTrayIcon* outEntry) {
-    if (!OpenOrCreateTrayBridge(false) || !g_trayTbl) return false;
-    if (g_trayMtx) WaitForSingleObject(g_trayMtx, 250);
-
-    int bestScore = 0;
-    int bestIdx = -1;
-    for (int i = 0; i < (int)TRAY_BRIDGE_MAX; i++) {
-        const auto& it = g_trayTbl->items[i];
-        if (!it.inUse) continue;
-        HWND h = (HWND)(uintptr_t)it.hwnd;
-        if (!IsWindow(h)) continue;
-
-        int sc = 0;
-        sc = std::max(sc, ScoreLabelMatch(label, it.fileDesc));
-        sc = std::max(sc, ScoreLabelMatch(label, it.productName));
-        sc = std::max(sc, ScoreLabelMatch(label, it.szTip));
-        sc = std::max(sc, ScoreLabelMatch(label, BaseNameNoExt(it.exePath)));
-        if (sc > bestScore) {
-            bestScore = sc;
-            bestIdx = i;
+    if (enable) {
+        if (!g_timerPeriodActive.exchange(true)) {
+            timeBeginPeriod(1);
         }
-    }
-
-    bool found = false;
-    if (bestIdx >= 0 && bestScore >= 40) {
-        *outEntry = g_trayTbl->items[bestIdx];
-        found = true;
-    }
-    if (g_trayMtx) ReleaseMutex(g_trayMtx);
-    return found;
-}
-
-struct FallbackProcInfo {
-    DWORD pid = 0;
-    std::wstring exePath;
-    std::wstring displayName;
-};
-
-static bool FindRunningProcessForLabel(const std::wstring& label, FallbackProcInfo* outInfo) {
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return false;
-
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    int bestScore = 0;
-    FallbackProcInfo best{};
-
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            if (pe.th32ProcessID <= 4 || pe.th32ProcessID == GetCurrentProcessId()) continue;
-            std::wstring exeBase = BaseNameNoExt(pe.szExeFile);
-            int sc = ScoreLabelMatch(label, exeBase);
-
-            wchar_t fullPath[MAX_PATH]{};
-            wchar_t desc[128]{};
-            wchar_t prod[128]{};
-            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-            if (hp) {
-                DWORD cch = MAX_PATH;
-                if (QueryFullProcessImageNameW(hp, 0, fullPath, &cch)) {
-                    QueryExeVersionStrings(fullPath, desc, 128, prod, 128);
-                    sc = std::max(sc, ScoreLabelMatch(label, desc));
-                    sc = std::max(sc, ScoreLabelMatch(label, prod));
-                }
-                CloseHandle(hp);
-            }
-            if (sc > bestScore) {
-                bestScore = sc;
-                best.pid = pe.th32ProcessID;
-                best.exePath = fullPath;
-                best.displayName = desc[0] ? desc : (prod[0] ? prod : exeBase);
-            }
-        } while (Process32NextW(snap, &pe));
-    }
-    CloseHandle(snap);
-    if (bestScore >= 40 && best.pid != 0) {
-        *outInfo = std::move(best);
-        return true;
-    }
-    return false;
-}
-
-struct FindMainWinCtx { DWORD pid; HWND hwnd; };
-static BOOL CALLBACK EnumProcWindowCb(HWND h, LPARAM lp) {
-    auto* c = (FindMainWinCtx*)lp;
-    DWORD p = 0;
-    GetWindowThreadProcessId(h, &p);
-    if (p == c->pid && GetWindow(h, GW_OWNER) == nullptr) {
-        wchar_t title[128]{};
-        if (GetWindowTextW(h, title, 128) > 0) {
-            c->hwnd = h;
-            return FALSE;
+        SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+        if (pDwmEnableMMCSS) pDwmEnableMMCSS(TRUE);
+    } else {
+        if (g_timerPeriodActive.exchange(false)) {
+            timeEndPeriod(1);
         }
+        SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+        if (pDwmEnableMMCSS) pDwmEnableMMCSS(FALSE);
     }
-    return TRUE;
 }
 
-static BOOL CALLBACK CloseProcWindowCb(HWND h, LPARAM lp) {
-    DWORD p = 0;
-    GetWindowThreadProcessId(h, &p);
-    if (p == (DWORD)lp) PostMessageW(h, WM_CLOSE, 0, 0);
-    return TRUE;
+static UINT_PTR WINAPI Hook_SetTimer(HWND hWnd, UINT_PTR nIDEvent, UINT uElapse, TIMERPROC lpTimerFunc) {
+    if (GetSettingsCopy().smoothAnimations && uElapse >= 10 && uElapse <= 20) {
+        UINT nativeMs = g_nativeFrameMs.load(std::memory_order_relaxed);
+        if (nativeMs < uElapse) uElapse = nativeMs;
+    }
+    return g_origSetTimer(hWnd, nIDEvent, uElapse, lpTimerFunc);
 }
 
-static void ShowFallbackBgAppMenu(const std::wstring& label, POINT pt, DWORD knownPid, const std::wstring& knownPath) {
-    FallbackProcInfo info{};
-    info.pid = knownPid;
-    info.exePath = knownPath;
-    info.displayName = label;
-    if (info.pid == 0) FindRunningProcessForLabel(label, &info);
-
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = DefWindowProcW;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"GD_TrayFallbackMenu";
-    RegisterClassW(&wc);
-    HWND hOwner = CreateWindowExW(WS_EX_TOOLWINDOW, L"GD_TrayFallbackMenu", L"", WS_POPUP, pt.x, pt.y, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
-    if (!hOwner) return;
-
-    HMENU hMenu = CreatePopupMenu();
-    if (hMenu) {
-        std::wstring openTxt = L"Open " + label;
-        std::wstring quitTxt = L"Quit " + label;
-        AppendMenuW(hMenu, MF_STRING, 1, openTxt.c_str());
-        if (!info.exePath.empty()) AppendMenuW(hMenu, MF_STRING, 2, L"Open file location");
-        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_STRING, 3, quitTxt.c_str());
-
-        SetForegroundWindow(hOwner);
-        UINT cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, hOwner, nullptr);
-        PostMessageW(hOwner, WM_NULL, 0, 0);
-
-        if (cmd == 1 && info.pid) {
-            FindMainWinCtx fc{ info.pid, nullptr };
-            EnumWindows(EnumProcWindowCb, (LPARAM)&fc);
-            if (fc.hwnd) {
-                ShowWindow(fc.hwnd, IsIconic(fc.hwnd) ? SW_RESTORE : SW_SHOW);
-                SetForegroundWindow(fc.hwnd);
-            } else if (!info.exePath.empty()) {
-                ShellExecuteW(nullptr, L"open", info.exePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            }
-        } else if (cmd == 2 && !info.exePath.empty()) {
-            std::wstring arg = L"/select,\"" + info.exePath + L"\"";
-            ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
-        } else if (cmd == 3 && info.pid) {
-            EnumWindows(CloseProcWindowCb, (LPARAM)info.pid);
-            HANDLE hp = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, info.pid);
-            if (hp) {
-                if (WaitForSingleObject(hp, 900) == WAIT_TIMEOUT) TerminateProcess(hp, 0);
-                CloseHandle(hp);
-            }
-        }
-        DestroyMenu(hMenu);
+static void WINAPI Hook_Sleep(DWORD dwMilliseconds) {
+    if (GetSettingsCopy().smoothAnimations && dwMilliseconds >= 14 && dwMilliseconds <= 20) {
+        UINT nativeMs = g_nativeFrameMs.load(std::memory_order_relaxed);
+        if (nativeMs < dwMilliseconds) dwMilliseconds = nativeMs;
     }
-    DestroyWindow(hOwner);
-}
-
-struct RightClickDispatchArgs {
-    std::wstring label;
-    POINT pt;
-    HWND hGdMenu;
-};
-
-static DWORD WINAPI DispatchTrayRightClickThread(LPVOID param) {
-    auto* args = (RightClickDispatchArgs*)param;
-    std::wstring label = std::move(args->label);
-    POINT pt = args->pt;
-    HWND hGdMenu = args->hGdMenu;
-    delete args;
-
-    if (hGdMenu && IsWindowVisible(hGdMenu)) {
-        PostMessageW(hGdMenu, WM_KEYDOWN, VK_ESCAPE, 0);
-        PostMessageW(hGdMenu, WM_KEYUP, VK_ESCAPE, 0);
-        Sleep(80);
-    }
-
-    SharedTrayIcon entry{};
-    if (FindBestTrayEntryForLabel(label, &entry)) {
-        HWND targetHwnd = (HWND)(uintptr_t)entry.hwnd;
-        if (IsWindow(targetHwnd) && entry.uCallbackMessage != 0) {
-            if (entry.pid) AllowSetForegroundWindow(entry.pid);
-            SetCursorPos(pt.x, pt.y);
-            BOOL ok1 = FALSE, ok2 = FALSE;
-            if (entry.uVersion >= NOTIFYICON_VERSION_4) {
-                WPARAM wp = MAKEWPARAM((WORD)pt.x, (WORD)pt.y);
-                PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_RBUTTONDOWN, (WORD)entry.uID));
-                ok1 = PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_RBUTTONUP, (WORD)entry.uID));
-                ok2 = PostMessageW(targetHwnd, entry.uCallbackMessage, wp, MAKELPARAM(WM_CONTEXTMENU, (WORD)entry.uID));
-            } else {
-                PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_RBUTTONDOWN);
-                ok1 = PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_RBUTTONUP);
-                ok2 = PostMessageW(targetHwnd, entry.uCallbackMessage, entry.uID, WM_CONTEXTMENU);
-            }
-            if (ok1 || ok2) return 0;
-            ShowFallbackBgAppMenu(label, pt, entry.pid, entry.exePath);
-            return 0;
-        }
-    }
-    ShowFallbackBgAppMenu(label, pt, 0, L"");
-    return 0;
+    g_origSleep(dwMilliseconds);
 }
 
 // ============================================================================
@@ -1793,8 +1331,6 @@ static DWORD WINAPI DispatchTrayRightClickThread(LPVOID param) {
 static HANDLE g_mouseThread = nullptr;
 static DWORD g_mouseThreadId = 0;
 static HHOOK g_mouseHook = nullptr;
-static std::atomic<bool> g_swallowNextLUp{false};
-static std::atomic<bool> g_swallowNextRUp{false};
 
 static bool IsElevatedWindow(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return false;
@@ -1844,62 +1380,6 @@ static LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lPara
     if (nCode == HC_ACTION) {
         auto* ms = (MSLLHOOKSTRUCT*)lParam;
         Settings cfg = GetSettingsCopy();
-
-        if (wParam == WM_LBUTTONUP && g_swallowNextLUp.exchange(false)) return 1;
-        if (wParam == WM_RBUTTONUP && g_swallowNextRUp.exchange(false)) return 1;
-
-        if (wParam == WM_LBUTTONDOWN && cfg.toggleBgAppsOnSecondClick) {
-            HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
-            if (hMenu && IsWindowVisible(hMenu)) {
-                int cx = -1000, cy = -1000;
-                ULONGLONG bgTick = 0, chTick = 0;
-                {
-                    std::lock_guard<std::mutex> lk(g_uiMtx);
-                    cx = g_chevronScreenX;
-                    cy = g_chevronScreenY;
-                    bgTick = g_lastBgAppsDrawTick;
-                    chTick = g_lastChevronTick;
-                }
-                ULONGLONG now = GetTickCount64();
-                if ((now - bgTick) < 1500 && (now - chTick) < 5000 && cx > 0 &&
-                    std::abs(ms->pt.x - cx) <= 26 && std::abs(ms->pt.y - cy) <= 28) {
-                    g_swallowNextLUp.store(true);
-                    PostMessageW(hMenu, WM_KEYDOWN, VK_ESCAPE, 0);
-                    PostMessageW(hMenu, WM_KEYUP, VK_ESCAPE, 0);
-                    return 1;
-                }
-            }
-        }
-
-        if (wParam == WM_RBUTTONDOWN && cfg.nativeTrayContextMenu) {
-            HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
-            if (hMenu && IsWindowVisible(hMenu)) {
-                std::wstring hitLabel;
-                RECT mr{};
-                {
-                    std::lock_guard<std::mutex> lk(g_uiMtx);
-                    mr = g_bgAppsMenuRect;
-                    if ((GetTickCount64() - g_lastBgAppsDrawTick) < 1500 && PtInRect(&mr, ms->pt)) {
-                        int bestDist = 26;
-                        for (const auto& row : g_bgAppsRows) {
-                            int midY = (row.yTop + row.yBottom) / 2;
-                            int dist = std::abs(ms->pt.y - midY);
-                            if (dist < bestDist) {
-                                bestDist = dist;
-                                hitLabel = row.label;
-                            }
-                        }
-                    }
-                }
-                if (!hitLabel.empty()) {
-                    g_swallowNextRUp.store(true);
-                    auto* args = new RightClickDispatchArgs{ std::move(hitLabel), ms->pt, hMenu };
-                    HANDLE ht = CreateThread(nullptr, 0, DispatchTrayRightClickThread, args, 0, nullptr);
-                    if (ht) CloseHandle(ht);
-                    return 1;
-                }
-            }
-        }
 
         if (wParam == WM_MOUSEWHEEL && cfg.scrollVolume && IsCursorOverGlassDockPill(ms->pt)) {
             short delta = (short)HIWORD(ms->mouseData);
@@ -1962,7 +1442,7 @@ static void ResolveExistingGdMouseProc() {
                     (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)))
                 {
                     g_gdMouseHookProc.store((HOOKPROC)fn);
-                    DebugLog("Resolved Glass Dock WH_MOUSE_LL callback at RVA 0x%llX", (unsigned long long)(fn - base));
+                    Wh_Log(L"Resolved Glass Dock WH_MOUSE_LL callback at RVA 0x%llX", (unsigned long long)(fn - base));
                     return;
                 }
             }
@@ -2274,9 +1754,6 @@ struct LayoutMeta {
     float fontSize = 14.0f;
 };
 
-struct RectCandidate { D2D1_RECT_F rect; };
-struct PopupTextItem { std::wstring text; float yTop; float yBottom; };
-
 struct BitmapPalette {
     D2D1_COLOR_F deep;
     D2D1_COLOR_F mid;
@@ -2296,14 +1773,6 @@ struct GlobalCoverCache {
 };
 
 struct FrameState {
-    bool hasLangCode = false;
-    float langX = 0.0f, langY = 0.0f, langH = 16.0f;
-    D2D1_COLOR_F langColor = D2D1::ColorF(1, 1, 1, 0.94f);
-    std::vector<RectCandidate> squareTiles;
-
-    bool isBgAppsPopup = false;
-    std::vector<PopupTextItem> popupItems;
-
     bool sceneRevampDrawnThisFrame = false;
     bool capturedSceneClock = false;
     float clockDateBottomY = 0.0f;
@@ -2351,7 +1820,6 @@ using FnCreateBitmapDC = HRESULT(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, D2D1_S
 using FnCreateBitmapFromWicDC = HRESULT(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, IWICBitmapSource*, const D2D1_BITMAP_PROPERTIES1*, ID2D1Bitmap1**);
 using FnClear = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const D2D1_COLOR_F*);
 using FnBeginDraw = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*);
-using FnFillRoundedRect = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const D2D1_ROUNDED_RECT*, ID2D1Brush*);
 using FnDrawBitmapRT = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, ID2D1Bitmap*, const D2D1_RECT_F*, FLOAT, D2D1_BITMAP_INTERPOLATION_MODE, const D2D1_RECT_F*);
 using FnDrawImageDC = void(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, ID2D1Image*, const D2D1_POINT_2F*, const D2D1_RECT_F*, D2D1_INTERPOLATION_MODE, D2D1_COMPOSITE_MODE);
 using FnDrawBitmapDC = void(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, ID2D1Bitmap*, const D2D1_RECT_F*, FLOAT, D2D1_INTERPOLATION_MODE, const D2D1_RECT_F*, const D2D1_MATRIX_4X4_F*);
@@ -2372,7 +1840,6 @@ static FnCreateBitmapDC g_origCreateBitmapDC = nullptr;
 static FnCreateBitmapFromWicDC g_origCreateBitmapFromWicDC = nullptr;
 static FnClear g_origClear = nullptr;
 static FnBeginDraw g_origBeginDraw = nullptr;
-static FnFillRoundedRect g_origFillRoundedRect = nullptr;
 static FnDrawBitmapRT g_origDrawBitmapRT = nullptr;
 static FnDrawImageDC g_origDrawImageDC = nullptr;
 static FnDrawBitmapDC g_origDrawBitmapDC = nullptr;
@@ -2672,7 +2139,7 @@ static void DrawSplitScreenBackdropAndArtwork(ID2D1RenderTarget* rt, const Setti
     if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.34f), &shBrush)) && shBrush) {
         D2D1_ROUNDED_RECT sr = D2D1::RoundedRect(
             D2D1::RectF(covX + 6.0f, covY + 16.0f, covX + coverSz - 6.0f, covY + coverSz + 18.0f), rad, rad);
-        g_origFillRoundedRect(rt, &sr, shBrush);
+        rt->FillRoundedRectangle(&sr, shBrush);
         shBrush->Release();
     }
 
@@ -2693,7 +2160,7 @@ static void DrawSplitScreenBackdropAndArtwork(ID2D1RenderTarget* rt, const Setti
     } else {
         ID2D1SolidColorBrush* phBrush = nullptr;
         if (SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(pal.mid.r, pal.mid.g, pal.mid.b, 0.55f), &phBrush)) && phBrush) {
-            g_origFillRoundedRect(rt, &coverRR, phBrush);
+            rt->FillRoundedRectangle(&coverRR, phBrush);
             phBrush->Release();
         }
     }
@@ -3053,55 +2520,17 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateTextLayout(
     return hr;
 }
 
-// ============================================================================
-// TRACK BACKGROUND APPS BUTTON POSITION (for second-click dismiss; native icon kept)
-// ============================================================================
-static void TrackBackgroundAppsChevronPos(ID2D1RenderTarget* rt, const FrameState& fs, const Settings& cfg) {
-    if (!fs.hasLangCode) return;
-
-    float cx = fs.langX - cfg.trayChevronOffsetX;
-    float cy = fs.langY;
-
-    float bestDist = 1e9f;
-    for (const auto& rc : fs.squareTiles) {
-        float tcx = (rc.rect.left + rc.rect.right) * 0.5f;
-        float tcy = (rc.rect.top + rc.rect.bottom) * 0.5f;
-        float dx = fs.langX - tcx;
-        float dy = std::fabs(fs.langY - tcy);
-        if (dx >= 16.0f && dx <= 88.0f && dy <= 28.0f && dx < bestDist) {
-            bestDist = dx;
-            cx = tcx;
-            cy = tcy;
-        }
-    }
-
-    HWND hDock = FindWindowW(L"GlassDockRust", L"Glass Dock");
-    if (hDock) {
-        RECT dr{};
-        if (GetWindowRect(hDock, &dr)) {
-            D2D1_SIZE_U pix = rt->GetPixelSize();
-            D2D1_SIZE_F dip = rt->GetSize();
-            float sx = (dip.width > 1.0f) ? ((float)pix.width / dip.width) : 1.0f;
-            float sy = (dip.height > 1.0f) ? ((float)pix.height / dip.height) : 1.0f;
-            std::lock_guard<std::mutex> lk(g_uiMtx);
-            g_chevronScreenX = dr.left + (int)std::lround(cx * sx);
-            g_chevronScreenY = dr.top + (int)std::lround(cy * sy);
-            g_lastChevronTick = GetTickCount64();
-        }
-    }
-}
-
 static bool InterceptTextDraw(
     ID2D1RenderTarget* rt, const std::wstring& text, IDWriteTextFormat* fmt,
     float fontSize, D2D1_POINT_2F origin, float boxW, float boxH, ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS opts)
 {
+    (void)fmt; (void)boxW; (void)brush; (void)opts;
     Settings cfg = GetSettingsCopy();
     D2D1_MATRIX_3X2_F xform;
     rt->GetTransform(&xform);
     D2D1_POINT_2F wp = TransformPt(xform, origin);
     float scale = std::max(std::fabs(xform._11), 0.1f);
     float effSize = fontSize * scale;
-    float effW = boxW * scale;
 
     // 0a. Suppress Glass Dock's built-in lyrics on the fullscreen Music Scene RT
     if (cfg.musicSceneRevamp && IsTrueFullscreenRenderTarget(rt) && IsMusicSceneOpenWithoutVideo()) {
@@ -3111,8 +2540,7 @@ static bool InterceptTextDraw(
         }
     }
 
-    // 0b. Intercept Glass Dock's giant squished clock on ANY RT (dedicated ~900x400 overlay, fullscreen RT, or resized RT)!
-    //     Nothing else in Glass Dock ever renders text >= 58px tall — so this works in BOTH normal & Fullscreen Music Scene!
+    // 0b. Intercept Glass Dock's giant squished clock on ANY RT (dedicated ~900x400 overlay, fullscreen RT, or resized RT)
     if (cfg.customClockFont && IsMusicSceneOpenWithoutVideo()) {
         float scaleY = std::max(std::fabs(xform._22), scale);
         float effH = std::max(effSize, boxH * scaleY);
@@ -3130,40 +2558,8 @@ static bool InterceptTextDraw(
             if (text.find(L':') != std::wstring::npos && text.size() <= 10) {
                 fs.sceneClockText = text;
             }
-            return true; // Suppress all 7 shadow passes + 1 squished fill pass; EndDraw renders one crisp un-squished clock!
+            return true;
         }
-    }
-
-    // 1. Track Background apps popup header & item rows
-    if ((cfg.toggleBgAppsOnSecondClick || cfg.nativeTrayContextMenu) && effSize <= 24.0f && !text.empty()) {
-        D2D1_SIZE_U pix = rt->GetPixelSize();
-        if (pix.width >= 200 && pix.width <= 620 && pix.height >= 120 && pix.height <= 900) {
-            if (text == L"Background apps" || text == L"Apps en arri\u00E8re-plan") {
-                std::lock_guard<std::mutex> lk(g_gfxMtx);
-                g_frames[rt].isBgAppsPopup = true;
-            } else if (wp.x >= 40.0f && text.size() >= 2 && text.size() <= 120) {
-                float yBot = wp.y + std::max(effSize * 1.4f, boxH * scale);
-                std::lock_guard<std::mutex> lk(g_gfxMtx);
-                g_frames[rt].popupItems.push_back(PopupTextItem{ text, wp.y, yBot });
-            }
-        }
-    }
-
-    // 2. Track keyboard language ("EN", "AR", "FR", etc.) on the Dock RT so clicking Background apps again closes it
-    if (cfg.toggleBgAppsOnSecondClick && effSize <= 24.0f && IsTwoLetterLangCode(text)) {
-        D2D1_COLOR_F col = ExtractBrushColor(brush);
-        float centerY = (boxH > effSize * 1.25f) ? (wp.y + (boxH * scale) * 0.5f) : (wp.y + effSize * 0.55f);
-        float anchorX = wp.x;
-        if (fmt && fmt->GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_CENTER && boxW > 4.0f) {
-            anchorX = wp.x + effW * 0.5f - effSize * 0.65f;
-        }
-        std::lock_guard<std::mutex> lk(g_gfxMtx);
-        auto& fs = g_frames[rt];
-        fs.hasLangCode = true;
-        fs.langX = anchorX;
-        fs.langY = centerY;
-        fs.langH = effSize;
-        fs.langColor = col;
     }
 
     return false;
@@ -3174,16 +2570,12 @@ static void STDMETHODCALLTYPE Hook_BeginDraw(ID2D1RenderTarget* rt) {
     {
         std::lock_guard<std::mutex> lk(g_gfxMtx);
         auto& fs = g_frames[rt];
-        fs.hasLangCode = false;
-        fs.isBgAppsPopup = false;
         fs.sceneRevampDrawnThisFrame = false;
         fs.capturedSceneClock = false;
         fs.clockDateBottomY = 0.0f;
         fs.sceneClockText.clear();
         fs.sceneClockColor = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f);
         fs.sceneClockColorLuma = -1.0f;
-        fs.squareTiles.clear();
-        fs.popupItems.clear();
     }
 
     Settings cfg = GetSettingsCopy();
@@ -3194,21 +2586,6 @@ static void STDMETHODCALLTYPE Hook_BeginDraw(ID2D1RenderTarget* rt) {
         }
         DrawSplitScreenBackdropAndArtwork(rt, cfg);
     }
-}
-
-static void STDMETHODCALLTYPE Hook_FillRoundedRect(ID2D1RenderTarget* rt, const D2D1_ROUNDED_RECT* rr, ID2D1Brush* brush) {
-    if (rr) {
-        D2D1_MATRIX_3X2_F xform;
-        rt->GetTransform(&xform);
-        D2D1_POINT_2F p0 = TransformPt(xform, D2D1::Point2F(rr->rect.left, rr->rect.top));
-        D2D1_POINT_2F p1 = TransformPt(xform, D2D1::Point2F(rr->rect.right, rr->rect.bottom));
-        float w = std::fabs(p1.x - p0.x), h = std::fabs(p1.y - p0.y);
-        if (w >= 22.0f && w <= 72.0f && h >= 22.0f && h <= 72.0f && std::fabs(w - h) <= 10.0f) {
-            std::lock_guard<std::mutex> lk(g_gfxMtx);
-            g_frames[rt].squareTiles.push_back(RectCandidate{ D2D1::RectF(std::min(p0.x, p1.x), std::min(p0.y, p1.y), std::max(p0.x, p1.x), std::max(p0.y, p1.y)) });
-        }
-    }
-    g_origFillRoundedRect(rt, rr, brush);
 }
 
 static void STDMETHODCALLTYPE Hook_DrawText(
@@ -3282,9 +2659,6 @@ static void STDMETHODCALLTYPE Hook_DrawTextLayout(
 
 static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t1, D2D1_TAG* t2) {
     Settings cfg = GetSettingsCopy();
-    FrameState fsCopy;
-    std::vector<PopupTextItem> popupItemsCopy;
-    bool isBgPopup = false;
     bool drewScene = false;
     bool capturedClock = false;
     float dateBottomY = 0.0f;
@@ -3293,60 +2667,14 @@ static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t
         std::lock_guard<std::mutex> lk(g_gfxMtx);
         auto it = g_frames.find(rt);
         if (it != g_frames.end()) {
-            fsCopy.hasLangCode = it->second.hasLangCode;
-            fsCopy.langX = it->second.langX;
-            fsCopy.langY = it->second.langY;
-            fsCopy.langH = it->second.langH;
-            fsCopy.langColor = it->second.langColor;
-            fsCopy.squareTiles = it->second.squareTiles;
-            isBgPopup = it->second.isBgAppsPopup;
             drewScene = it->second.sceneRevampDrawnThisFrame;
             capturedClock = it->second.capturedSceneClock;
             dateBottomY = it->second.clockDateBottomY;
             clockTextCopy = it->second.sceneClockText;
-            if (isBgPopup) popupItemsCopy = it->second.popupItems;
         }
     }
 
-    // 1. Publish Background apps popup rows in exact physical screen coordinates
-    if (isBgPopup) {
-        HWND hMenu = FindWindowW(L"GlassDockRust", L"Glass Dock menu");
-        if (hMenu && IsWindowVisible(hMenu)) {
-            RECT mr{};
-            if (GetWindowRect(hMenu, &mr)) {
-                D2D1_SIZE_U pix = rt->GetPixelSize();
-                D2D1_SIZE_F dip = rt->GetSize();
-                using FnGetDpiForWindow = UINT(WINAPI*)(HWND);
-                static auto pGetDpiForWindow = (FnGetDpiForWindow)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
-                float dpiScale = pGetDpiForWindow ? ((float)pGetDpiForWindow(hMenu) / 96.0f) : 1.0f;
-                if (dpiScale < 0.75f || dpiScale > 4.0f) dpiScale = 1.0f;
-
-                float sy = (dip.height > 1.0f && pix.height > 0) ? ((float)pix.height / dip.height) : 1.0f;
-                int mrH = (int)(mr.bottom - mr.top);
-                int cardTop = mr.top;
-                if ((int)pix.height > 0 && mrH > (int)pix.height + 20) {
-                    int bottomGap = (int)std::lround(44.0f * dpiScale);
-                    cardTop = (int)mr.bottom - bottomGap - (int)pix.height;
-                    if (cardTop < mr.top) cardTop = mr.top;
-                }
-                std::vector<BgAppScreenRow> screenRows;
-                screenRows.reserve(popupItemsCopy.size());
-                for (const auto& it : popupItemsCopy) {
-                    screenRows.push_back(BgAppScreenRow{
-                        it.text,
-                        cardTop + (int)std::lround(it.yTop * sy),
-                        cardTop + (int)std::lround(it.yBottom * sy)
-                    });
-                }
-                std::lock_guard<std::mutex> lk(g_uiMtx);
-                g_lastBgAppsDrawTick = GetTickCount64();
-                g_bgAppsMenuRect = mr;
-                g_bgAppsRows = std::move(screenRows);
-            }
-        }
-    }
-
-    // 2a. Render crisp, un-squished compact clock matching the Date font on the ~900x400 clock overlay RT!
+    // 1. Render crisp, un-squished compact clock matching the Date font on the ~900x400 clock overlay RT!
     if (capturedClock && cfg.customClockFont && g_dwriteFactory) {
         if (clockTextCopy.empty()) {
             SYSTEMTIME stNow{};
@@ -3404,14 +2732,9 @@ static HRESULT STDMETHODCALLTYPE Hook_EndDraw(ID2D1RenderTarget* rt, D2D1_TAG* t
         rt->SetTransform(savedXf);
     }
 
-    // 2b. Render reworked right-column Apple Music kinetic lyrics on the fullscreen Music Scene!
+    // 2. Render reworked right-column Apple Music kinetic lyrics on the fullscreen Music Scene!
     if (drewScene && cfg.musicSceneRevamp) {
         DrawKineticRightColumnLyrics(rt, cfg);
-    }
-
-    // 3. Track Background apps button position (for second-click dismiss; v2.0.2 draws the chevron natively)
-    if (cfg.toggleBgAppsOnSecondClick && fsCopy.hasLangCode) {
-        TrackBackgroundAppsChevronPos(rt, fsCopy, cfg);
     }
 
     HRESULT hr = g_origEndDraw(rt, t1, t2);
@@ -3433,7 +2756,6 @@ static void HookRenderTargetVtable(ID2D1RenderTarget* rt, bool isDeviceContext, 
     if (!g_d2dRtHooked.exchange(true)) {
         Wh_SetFunctionHook(vtbl[4],  (void*)Hook_CreateBitmapRT,        (void**)&g_origCreateBitmapRT);
         Wh_SetFunctionHook(vtbl[5],  (void*)Hook_CreateBitmapFromWicRT, (void**)&g_origCreateBitmapFromWicRT);
-        Wh_SetFunctionHook(vtbl[19], (void*)Hook_FillRoundedRect,       (void**)&g_origFillRoundedRect);
         Wh_SetFunctionHook(vtbl[26], (void*)Hook_DrawBitmapRT,          (void**)&g_origDrawBitmapRT);
         Wh_SetFunctionHook(vtbl[27], (void*)Hook_DrawText,              (void**)&g_origDrawText);
         Wh_SetFunctionHook(vtbl[28], (void*)Hook_DrawTextLayout,        (void**)&g_origDrawTextLayout);
@@ -3541,26 +2863,29 @@ static void ProbeD2D1DeviceContextVtable() {
     f1->Release();
 }
 
+static IDWriteFactory* g_ownedDwriteFactory = nullptr;
+
 // ============================================================================
 // WINDHAWK LIFECYCLE
 // ============================================================================
 BOOL Wh_ModInit() {
     if (IsCurrentProcessName(L"explorer.exe")) {
         g_isExplorer = true;
-        return InitExplorerTrayBridge();
+        return InitExplorerOsdHider();
     }
 
     const wchar_t* cmd = GetCommandLineW();
     if (cmd && wcsstr(cmd, L"--garde") != nullptr) return FALSE;
 
     LoadSettings();
-    SyncAnalyticsOptOutFlag(GetSettingsCopy().blockAnalytics);
-    OpenOrCreateTrayBridge(false);
-    DebugLog("Glass Dock Enhancements v3.6.0 initialized");
+    Settings initCfg = GetSettingsCopy();
+    SyncAnalyticsOptOutFlag(initCfg.blockAnalytics);
+    ApplySmoothAnimationsMode(initCfg.smoothAnimations);
 
     IUnknown* tmpDw = nullptr;
     if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &tmpDw)) && tmpDw) {
         g_dwriteFactory = (IDWriteFactory*)tmpDw;
+        g_ownedDwriteFactory = g_dwriteFactory;
         if (!g_dwVtableHooked.exchange(true)) {
             void** vtbl = *(void***)tmpDw;
             Wh_SetFunctionHook(vtbl[15], (void*)Hook_CreateTextFormat, (void**)&g_origCreateTextFormat);
@@ -3575,23 +2900,19 @@ BOOL Wh_ModInit() {
     Wh_SetFunctionHook((void*)SetWindowPos, (void*)Hook_SetWindowPos, (void**)&g_origSetWindowPos);
     Wh_SetFunctionHook((void*)SetWindowsHookExW, (void*)Hook_SetWindowsHookExW, (void**)&g_origSetWindowsHookExW);
     Wh_SetFunctionHook((void*)WinHttpConnect, (void*)Hook_WinHttpConnect, (void**)&g_origWinHttpConnect);
+    Wh_SetFunctionHook((void*)SetTimer, (void*)Hook_SetTimer, (void**)&g_origSetTimer);
+    Wh_SetFunctionHook((void*)Sleep, (void*)Hook_Sleep, (void**)&g_origSleep);
     ResolveExistingGdMouseProc();
 
     g_smtcStop.store(false);
     g_smtcThread = CreateThread(nullptr, 0, SmtcLyricsWorkerThread, nullptr, 0, nullptr);
     g_mouseThread = CreateThread(nullptr, 0, MouseHookThreadProc, nullptr, 0, &g_mouseThreadId);
-    Wh_Log(L"Glass Dock Enhancements v3.6.0 initialized!");
+    Wh_Log(L"Glass Dock Enhancements v1.0 initialized!");
     return TRUE;
 }
 
 void Wh_ModUninit() {
     if (g_isExplorer) {
-        if (g_expRefreshThread) {
-            WaitForSingleObject(g_expRefreshThread, 1000);
-            CloseHandle(g_expRefreshThread);
-            g_expRefreshThread = nullptr;
-        }
-        CloseTrayBridge();
         return;
     }
 
@@ -3607,8 +2928,8 @@ void Wh_ModUninit() {
         CloseHandle(g_mouseThread);
         g_mouseThread = nullptr;
     }
+    ApplySmoothAnimationsMode(false);
     RestoreDockPositionImmediately();
-    CloseTrayBridge();
     std::lock_guard<std::mutex> lk(g_gfxMtx);
     for (auto& kv : g_frames) {
         if (kv.second.localCoverBmp) {
@@ -3620,6 +2941,11 @@ void Wh_ModUninit() {
     ClearLayoutsLocked();
     g_bmpPalettes.clear();
     g_latestCover.bgra.clear();
+    if (g_ownedDwriteFactory) {
+        if (g_dwriteFactory == g_ownedDwriteFactory) g_dwriteFactory = nullptr;
+        g_ownedDwriteFactory->Release();
+        g_ownedDwriteFactory = nullptr;
+    }
 }
 
 void Wh_ModSettingsChanged() {
@@ -3627,6 +2953,8 @@ void Wh_ModSettingsChanged() {
         g_expHideVolumeOsd.store(Wh_GetIntSetting(L"hideWindowsVolumeOsd") != 0, std::memory_order_relaxed);
     } else {
         LoadSettings();
-        SyncAnalyticsOptOutFlag(GetSettingsCopy().blockAnalytics);
+        Settings cfg = GetSettingsCopy();
+        SyncAnalyticsOptOutFlag(cfg.blockAnalytics);
+        ApplySmoothAnimationsMode(cfg.smoothAnimations);
     }
 }
